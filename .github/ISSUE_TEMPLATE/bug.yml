@@ -1,0 +1,46 @@
+name: Something is wrong
+description: A fault in the sound, the picture or the page
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where in the organ or the building
+      description: The piece or the stops drawn, the viewpoint you were at, any switches you had changed. A link copied from the address bar while the piece is open helps.
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Chrome 158, Safari 26, Firefox 150
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and operating system
+      placeholder: MacBook Pro M3, macOS 26; Pixel 9, Android 16
+    validations:
+      required: true
+  - type: dropdown
+    id: output
+    attributes:
+      label: For sound problems, what were you listening on
+      options:
+        - Headphones
+        - Built-in speakers
+        - External speakers
+        - Bluetooth
+        - Not a sound problem
+  - type: textarea
+    id: console
+    attributes:
+      label: Anything in the browser console
+      description: Errors or warnings, pasted as text.
+      render: text

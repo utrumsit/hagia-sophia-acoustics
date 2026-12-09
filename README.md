@@ -26,6 +26,21 @@ There is no build step and no dependencies to install. Three.js is vendored in `
 
 `ARCHITECTURE.md` describes how the parts fit together.
 
+## Contributing
+
+Pull requests are welcome; see `CONTRIBUTING.md` for how to run, check and submit a change. Only
+the maintainer merges to `main`.
+
+## Licence
+
+The code is under the MIT licence (`LICENSE`). Three things in the repository carry their own:
+
+- `vendor/three@0.170.0/`: Three.js, MIT (its `LICENSE` is alongside).
+- `assets/fonts/`: Atkinson Hyperlegible Next and Bodoni Moda, SIL Open Font License 1.1 (the
+  `OFL-*.txt` files alongside).
+- `assets/midi/`: sequences from the Mutopia Project, each public domain or CC BY-SA as listed in
+  `assets/midi/SOURCES.md`.
+
 ## Deploy
 
 Pushing to `main` builds `dist/` and deploys it to Cloudflare (`.github/workflows/site.yml`).
