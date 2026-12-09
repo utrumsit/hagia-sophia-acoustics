@@ -73,16 +73,6 @@ const SCORE_EVENT_DELAY_SEC = 0.12;
 export const OUTPUT_TRIM_DB = -10.3;
 export const OUTPUT_TRIM = Math.pow(10, OUTPUT_TRIM_DB / 20);
 
-// For comparing by ear: "?balance=morning" in the address gives the direct sound as it was
-// before the tracer set its level (until 12:02 on 2026-12-09): every zone at one fixed gain,
-// falling off with distance in the panner (inverse law from 6 m, rolloff 0.75), not hidden by
-// anything, with the output trim that went with it (-12.6 dB then, 7.96 dB more of it now for
-// the lower zone buses). The reverberation, the synth and the rest of the app are the current ones.
-const MORNING_BALANCE = typeof location !== 'undefined'
-  && new URLSearchParams(location.search).get('balance') === 'morning';
-const MORNING_TRIM = Math.pow(10, (-12.6 + 7.96) / 20);
-const ACTIVE_TRIM = MORNING_BALANCE ? MORNING_TRIM : OUTPUT_TRIM;
-
 export const OUTPUT_LIMITER = { thresholdDb: -1.5, kneeDb: 0, ratio: 20, attackSec: 0.001, releaseSec: 1.0 };
 
 /**
@@ -97,6 +87,15 @@ const wetBusGain = (mix) => Math.sin(mix * Math.PI * 0.5) * 0.92;
 const DIRECT_BUS_MAKEUP = wetBusGain(PHYSICAL_MIX) / dryBusGain(PHYSICAL_MIX);
 // Until the first trace arrives: its value for the default building at 48 kHz.
 const DEFAULT_DIRECT_GAIN = 34.5;
+// The reverberation's bass, turned down near the pipes (see _applyDirectLevels): a low shelf at
+// WET_BASS_HZ, WET_BASS_MAX_DB where the direct sound is at least WET_BASS_NEAR_DB strong, none
+// at all at WET_BASS_FAR_DB and below, in a straight line (in dB) between.
+const WET_BASS_HZ = 140;
+const WET_BASS_MAX_DB = -9;
+const WET_BASS_NEAR_DB = 4;            // direct strength: 11 dB at the bench, 4 among the pipes,
+const WET_BASS_FAR_DB = -6;            // -6 in the nave, -12 at the altar, -23 in the chapel
+const WET_BASS_TAU_SEC = 0.25;
+const DIRECT_BASS_HZ = 160;                // below this the direct sound is not panned (see init)
 const DIRECT_LEVEL_TAU_SEC = 0.06; // direct levels glide: a walk, a trace that finds a zone hidden
 const DIRECT_SHELF_HZ = 1500;        // corner of the treble loss of a zone heard round an obstacle
 
@@ -164,6 +163,8 @@ export class OrganAudioEngine {
 
     this.dryGain = null;
     this.wetGain = null;
+    this.wetBass = null;
+    this.directStrengthDb = -120;
     this.masterGain = null;
     this.compressor = null;
 
@@ -336,11 +337,6 @@ export class OrganAudioEngine {
           panner.panningModel = 'equalpower';
           panner.distanceModel = 'inverse';
           panner.rolloffFactor = 0;
-          if (MORNING_BALANCE) {
-            panner.refDistance = 6.0;
-            panner.maxDistance = 120.0;
-            panner.rolloffFactor = 0.75;
-          }
           panner.coneInnerAngle = 360;
           panner.coneOuterAngle = 360;
           panner.coneOuterGain = 1;
@@ -350,6 +346,26 @@ export class OrganAudioEngine {
           level.connect(shelf);
           shelf.connect(panner);
           panner.connect(this.dryGain);
+
+          // Below DIRECT_BASS_HZ the direct sound goes to both ears alike. A head casts no
+          // shadow at these wavelengths, and the equal-power panner put each pedal note almost
+          // wholly on its own side (19 dB between the ears, the side changing with every
+          // semitone, since the pedal stands in two towers). The low part is taken out of the
+          // panner's input and fed to the middle at the same power: panner in = x - LP(x),
+          // middle = LP(x) / sqrt(2) to each ear.
+          const bass = this.ctx.createBiquadFilter();
+          bass.type = 'lowpass';
+          bass.frequency.value = DIRECT_BASS_HZ;
+          bass.Q.value = -6.0206;             // dB, for this filter type: 0.5, two real poles, no peak
+          const bassOut = this.ctx.createGain();
+          bassOut.gain.value = -1;
+          const bassMiddle = this.ctx.createGain();
+          bassMiddle.gain.value = Math.SQRT1_2;
+          shelf.connect(bass);
+          bass.connect(bassOut);
+          bassOut.connect(panner);
+          bass.connect(bassMiddle);
+          bassMiddle.connect(this.dryGain);
           this.zonePanners.push(panner);
           this.zoneDirectGains.push(level);
           this.zoneDirectShelves.push(shelf);
@@ -476,12 +492,18 @@ export class OrganAudioEngine {
 
         // Master bus routing
         this.dryGain.connect(this.masterGain);
-        this.wetGain.connect(this.masterGain);
+        // The reverberation's bass shelf; its gain follows the listener (_applyDirectLevels).
+        this.wetBass = this.ctx.createBiquadFilter();
+        this.wetBass.type = 'lowshelf';
+        this.wetBass.frequency.value = WET_BASS_HZ;
+        this.wetBass.gain.value = 0;
+        this.wetGain.connect(this.wetBass);
+        this.wetBass.connect(this.masterGain);
         this.masterGain.connect(this.compressor);
         this.compressor.connect(this.ctx.destination);
 
         this._applyMix();
-        this.masterGain.gain.value = this.masterVolume * ACTIVE_TRIM;
+        this.masterGain.gain.value = this.masterVolume * OUTPUT_TRIM;
 
         this.ready = true;
         this._applyListenerPose(true);
@@ -585,13 +607,14 @@ export class OrganAudioEngine {
   _applyDirectLevels(immediate = false) {
     if (!this.ready || !this.ctx || this.zoneDirectGains.length !== NUM_ZONES) return;
     const now = this.ctx.currentTime;
+    let power = 0;
     for (let z = 0; z < NUM_ZONES; z++) {
       const path = directPathEnergy(this.zones[z].pos, this.listenerPose.pos);
       const energy = path.energy * Math.exp(-DIRECT_AIR_ALPHA * path.dist);
-      const gain = MORNING_BALANCE ? 1 : this.directGain * DIRECT_BUS_MAKEUP * Math.sqrt(energy) * (this.directOcclusion[z] ?? 1);
+      const gain = this.directGain * DIRECT_BUS_MAKEUP * Math.sqrt(energy) * (this.directOcclusion[z] ?? 1);
       const param = this.zoneDirectGains[z].gain;
       const shelf = this.zoneDirectShelves[z]?.gain;
-      const trebleDb = MORNING_BALANCE ? 0 : Math.max(-24, Math.min(0, this.directTrebleDb[z] ?? 0));
+      const trebleDb = Math.max(-24, Math.min(0, this.directTrebleDb[z] ?? 0));
       if (immediate) {
         param.cancelScheduledValues(now);
         param.setValueAtTime(gain, now);
@@ -600,6 +623,26 @@ export class OrganAudioEngine {
       } else {
         param.setTargetAtTime(gain, now, DIRECT_LEVEL_TAU_SEC);
         shelf?.setTargetAtTime(trebleDb, now, DIRECT_LEVEL_TAU_SEC);
+      }
+      power += gain * gain;
+    }
+
+    // Close to the pipes the bass of the reverberation is about as strong as the direct sound,
+    // and at one pitch the two add or cancel: at the bench neighbouring pedal notes stood up to
+    // 15 dB apart, and in a moving pedal line each note beat against the tail of the last (a
+    // slow waver, heard 2026-12-09). The tracer's lowest band stops at 88 Hz, so what the
+    // reverberation does under the 16' notes is extrapolated anyway. Where the direct sound is
+    // strong the reverberation therefore gives way to it below WET_BASS_HZ; far from the pipes,
+    // where the reverberation is all the bass there is, it is left as traced.
+    this.directStrengthDb = 10 * Math.log10(power / NUM_ZONES + 1e-12);
+    if (this.wetBass) {
+      const t = Math.max(0, Math.min(1, (this.directStrengthDb - WET_BASS_FAR_DB) / (WET_BASS_NEAR_DB - WET_BASS_FAR_DB)));
+      const db = WET_BASS_MAX_DB * t;
+      if (immediate) {
+        this.wetBass.gain.cancelScheduledValues(now);
+        this.wetBass.gain.setValueAtTime(db, now);
+      } else {
+        this.wetBass.gain.setTargetAtTime(db, now, WET_BASS_TAU_SEC);
       }
     }
   }
@@ -722,7 +765,7 @@ export class OrganAudioEngine {
     this.masterVolume = Math.max(0, Math.min(1.5, Number(val)));
     if (this.masterGain && this.ctx) {
       const now = this.ctx.currentTime;
-      this.masterGain.gain.setTargetAtTime(this.masterVolume * ACTIVE_TRIM, now, 0.025);
+      this.masterGain.gain.setTargetAtTime(this.masterVolume * OUTPUT_TRIM, now, 0.025);
     }
   }
 
