@@ -6,7 +6,10 @@
  *   ch 5:    console_action (synthesized wooden tracker key-clicks & stop-knob mechanical clunks)
  *
  * Direct Sound Path:
- *   - 5 HRTF PannerNodes placed at the exact 3D pipe-rank coordinates in the West Gallery
+ *   - 5 PannerNodes placed at the exact 3D pipe-rank coordinates in the West Gallery. They
+ *     only place the sound; how loud each zone's direct sound is at the listener comes from
+ *     the tracer's own figures (see _applyDirectLevels), so that direct and reverberant sound
+ *     stand in the ratio the tracer found, wherever the listener is.
  *   - 1 HRTF PannerNode placed at the 3D organ console (0, 8.6, 4.9) for realistic proximity mechanical action
  *
  * Reverb Path:
@@ -20,7 +23,10 @@
  */
 
 import { getZonePositions } from './pipe-layout.js';
-import { FOA_W_GAIN, FOA_DIR_GAIN, FOA_EAR_AZIMUTH_RAD } from './raycaster.js';
+import {
+  FOA_W_GAIN, FOA_DIR_GAIN, FOA_EAR_AZIMUTH_RAD,
+  directPathEnergy, DIRECT_AIR_ALPHA,
+} from './raycaster.js';
 
 const NUM_ZONES = 5;
 // How far behind its nominal time a score event sounds (see scoreEventTime). Long enough to
@@ -40,6 +46,15 @@ const SCORE_EVENT_DELAY_SEC = 0.12;
  * The trim multiplies into the master gain, so the volume slider keeps its meaning and
  * everything upstream is untouched.
  *
+ * It was -12.6 dB until 2026-12-09. Then the direct sound took its level from the tracer
+ * (_applyDirectLevels), which at the bench is some 11 dB more of it: the same rendering of the
+ * same passage (harness seed 1, the whole Toccata from the console) peaked 5.2 dB higher on
+ * the master bus, and the trim came down by that much. With it the loudest peak found from
+ * the bench is the end of Boëllmann's Toccata, at -1.0 dBFS; Widor's is at -3.4 dBFS as it was
+ * for that seed, and the limiter stays idle through both. The bench is as loud as it was; the
+ * nave viewpoint is now 7 to 8 dB below it and the altar about 10 dB (they were 3 and 5),
+ * which is the distance between them and the bench that the tracer finds.
+ *
  * OUTPUT_LIMITER is the safety net behind it. Below its threshold a DynamicsCompressorNode
  * only applies its fixed make-up gain (+0.85 dB with these values, already counted in the
  * trim), so at the calibrated level the signal passes unchanged. Above it (slider past the
@@ -48,9 +63,23 @@ const SCORE_EVENT_DELAY_SEC = 0.12;
  * turned back up faster than it dies away. Changing threshold, knee or ratio changes the
  * make-up gain, and the trim must then be measured again.
  */
-export const OUTPUT_TRIM_DB = -12.6;
+export const OUTPUT_TRIM_DB = -17.8;
 export const OUTPUT_TRIM = Math.pow(10, OUTPUT_TRIM_DB / 20);
 export const OUTPUT_LIMITER = { thresholdDb: -1.5, kneeDb: 0, ratio: 20, attackSec: 0.001, releaseSec: 1.0 };
+
+/**
+ * The two buses. `mix` is the Reverberation level slider, 0 to 1.
+ * At PHYSICAL_MIX (where the slider starts) the balance between the direct sound and the
+ * reverberation is the tracer's; either side of it the listener has moved it by taste.
+ */
+const PHYSICAL_MIX = 0.62;
+const dryBusGain = (mix) => Math.cos(mix * Math.PI * 0.5) * 1.15 + (1 - mix) * 0.12;
+const wetBusGain = (mix) => Math.sin(mix * Math.PI * 0.5) * 0.92;
+// directGain of a trace assumes both buses at the same gain; this makes up for where they stand.
+const DIRECT_BUS_MAKEUP = wetBusGain(PHYSICAL_MIX) / dryBusGain(PHYSICAL_MIX);
+// Until the first trace arrives: its value for the default building at 48 kHz.
+const DEFAULT_DIRECT_GAIN = 34.5;
+const DIRECT_LEVEL_TAU_SEC = 0.06; // direct levels glide: a walk, a trace that finds a zone hidden
 
 // Changing the impulse response (see loadRaycastIR)
 const IR_SWAP_FADE_SEC = 0.28;   // crossfade of the sound entering the old and the new bank
@@ -104,8 +133,13 @@ export class OrganAudioEngine {
 
     // 5 direct pipe-zone HRTF panners + 1 console mechanical action HRTF panner
     this.zonePanners = [];
+    this.zoneDirectGains = [];
     this.consolePanner = null;
     this.consoleGain = null;
+
+    // Direct-sound level, from the latest trace (see loadRaycastIR and _applyDirectLevels)
+    this.directGain = DEFAULT_DIRECT_GAIN;
+    this.directOcclusion = [1, 1, 1, 1, 1];
 
     this.dryGain = null;
     this.wetGain = null;
@@ -145,7 +179,7 @@ export class OrganAudioEngine {
     this._lastPoseUpdateMs = 0;
     this.reverbIn = null;
 
-    this.wetMix = 0.62;
+    this.wetMix = PHYSICAL_MIX;
     this.masterVolume = 0.85;
     this.scheduleAt = null;       // context time stamped on worklet messages while set (score playback)
     this.workletHealth = null;    // latest counters from the worklet (see health())
@@ -256,23 +290,33 @@ export class OrganAudioEngine {
         // --- 1. Direct 3D Spatial Sound: 5 Pipe Zone 3D Panners ---
         // Equal-power 3D panning avoids 10 extra HRTF convolvers on the audio thread
         // (eliminating dropouts during heavy Tutti stop pulls!) while preserving exact
-        // 3D pipe-rank azimuth & inverse-distance panning alongside 5-zone head-tracked FOA reverb!
+        // 3D pipe-rank azimuth alongside 5-zone head-tracked FOA reverb!
+        // The panners only give direction (rolloffFactor 0: no distance law of their own). The
+        // level is the gain in front of each one, set from the tracer's physics every time the
+        // listener moves (_applyDirectLevels). Until 2026-12-09 the panners' own law did it
+        // (flat within 6 m, then gentler than 1/d), unrelated to the level of the reverberation:
+        // against the tracer the direct sound was 11 dB too quiet at the bench and 7 dB in the
+        // nave, so the bench sounded hardly closer to the pipes than the altar.
         this.zonePanners = [];
+        this.zoneDirectGains = [];
         for (let z = 0; z < NUM_ZONES; z++) {
+          const level = this.ctx.createGain();
+          level.gain.value = 0;
+
           const panner = this.ctx.createPanner();
           panner.panningModel = 'equalpower';
           panner.distanceModel = 'inverse';
-          panner.refDistance = 6.0;
-          panner.maxDistance = 120.0;
-          panner.rolloffFactor = 0.75;
+          panner.rolloffFactor = 0;
           panner.coneInnerAngle = 360;
           panner.coneOuterAngle = 360;
           panner.coneOuterGain = 1;
 
           this._setPannerPosition(panner, this.zones[z].pos);
-          this.splitter.connect(panner, z);
+          this.splitter.connect(level, z);
+          level.connect(panner);
           panner.connect(this.dryGain);
           this.zonePanners.push(panner);
+          this.zoneDirectGains.push(level);
         }
 
         // --- 2. Console Mechanical Action (Channel 5): Close-Proximity Panner ---
@@ -405,6 +449,7 @@ export class OrganAudioEngine {
 
         this.ready = true;
         this._applyListenerPose(true);
+        this._applyDirectLevels(true);
 
         if (this.pendingIR) {
           const ir = this.pendingIR;
@@ -454,6 +499,7 @@ export class OrganAudioEngine {
         for (let z = 0; z < NUM_ZONES; z++) {
           this._setPannerPosition(this.zonePanners[z], zones[z].pos);
         }
+        this._applyDirectLevels(false);
       }
     }
     if (consolePos) {
@@ -494,6 +540,29 @@ export class OrganAudioEngine {
     this.setListenerPose(targetPos, [fx, fy, fz], [0, 1, 0]);
   }
 
+  /**
+   * How loud each pipe zone's direct sound is where the listener stands: the tracer's formula
+   * for it (inverse square from the zone, its radiation pattern, air), what the latest trace
+   * found standing in the way, and the trace's `directGain`, which puts it on the scale of the
+   * reverberation. Called whenever the listener moves and whenever a trace comes into use.
+   */
+  _applyDirectLevels(immediate = false) {
+    if (!this.ready || !this.ctx || this.zoneDirectGains.length !== NUM_ZONES) return;
+    const now = this.ctx.currentTime;
+    for (let z = 0; z < NUM_ZONES; z++) {
+      const path = directPathEnergy(this.zones[z].pos, this.listenerPose.pos);
+      const energy = path.energy * Math.exp(-DIRECT_AIR_ALPHA * path.dist);
+      const gain = this.directGain * DIRECT_BUS_MAKEUP * Math.sqrt(energy) * (this.directOcclusion[z] ?? 1);
+      const param = this.zoneDirectGains[z].gain;
+      if (immediate) {
+        param.cancelScheduledValues(now);
+        param.setValueAtTime(gain, now);
+      } else {
+        param.setTargetAtTime(gain, now, DIRECT_LEVEL_TAU_SEC);
+      }
+    }
+  }
+
   _applyListenerPose(immediate = false) {
     const { pos, forward, up } = this.listenerPose;
     const [px, py, pz] = pos;
@@ -506,6 +575,8 @@ export class OrganAudioEngine {
     if (!immediate && (poseKey === this._lastAppliedPoseKey || nowMs - this._lastPoseUpdateMs < 32)) return;
     this._lastAppliedPoseKey = poseKey;
     this._lastPoseUpdateMs = nowMs;
+
+    this._applyDirectLevels(immediate);
 
     const now = this.ctx.currentTime;
     const tau = 0.028;
@@ -595,8 +666,8 @@ export class OrganAudioEngine {
   _applyMix() {
     if (!this.ctx || !this.dryGain || !this.wetGain) return;
     const now = this.ctx.currentTime;
-    const dry = Math.cos(this.wetMix * Math.PI * 0.5) * 1.15 + (1 - this.wetMix) * 0.12;
-    const wet = Math.sin(this.wetMix * Math.PI * 0.5) * 0.92;
+    const dry = dryBusGain(this.wetMix);
+    const wet = wetBusGain(this.wetMix);
     this.dryGain.gain.setTargetAtTime(dry, now, 0.03);
     this.wetGain.gain.setTargetAtTime(wet, now, 0.03);
   }
@@ -717,6 +788,16 @@ export class OrganAudioEngine {
       }
       nextBank.irSeconds = irSeconds;
       nextBank.ringsUntilMs = 0;
+
+      // The direct sound changes with the reverberation it belongs to: its scale (a new
+      // building), and which zones this trace found hidden from the listener.
+      if (Number.isFinite(raycastResult.directGain) && raycastResult.directGain > 0) {
+        this.directGain = raycastResult.directGain;
+      }
+      if (Array.isArray(raycastResult.directOcclusion) && raycastResult.directOcclusion.length === NUM_ZONES) {
+        this.directOcclusion = raycastResult.directOcclusion.slice();
+      }
+      this._applyDirectLevels(false);
 
       const fadeInput = (gainParam, target) => {
         gainParam.cancelScheduledValues(now);

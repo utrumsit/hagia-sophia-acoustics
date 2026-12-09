@@ -704,6 +704,9 @@ const LISTENERS = {
   nave: { pos: [0, 1.75, 28.0], forward: [0, 0, -1], up: [0, 1, 0] },
 };
 
+// The app's console viewpoint (_getViewPresetPose('console').pos in main.js, default building).
+const APP_REFERENCE_LISTENER = [0, 8.87, 6.17];
+
 /** Real raycast impulse response, computed by the app's own worker with the app's options. */
 async function computeIR({ sampleRate = 48000, listenerPos = LISTENERS.console.pos, numRays = 3000 } = {}) {
   const key = `${sampleRate}|${listenerPos.join(',')}|${numRays}`;
@@ -718,7 +721,7 @@ async function computeIR({ sampleRate = 48000, listenerPos = LISTENERS.console.p
       params: { ...DEFAULT_CATHEDRAL_PARAMS, listenerX: listenerPos[0], listenerY: listenerPos[1], listenerZ: listenerPos[2] },
       options: { sampleRate, numRays, maxBounces: 140, maxDuration: 8.5, seed: 1337 },
       // As the app does: the level of the reverberation is that of the bench, wherever the listener is.
-      referenceListener: LISTENERS.console.pos,
+      referenceListener: APP_REFERENCE_LISTENER,
     });
   });
   worker.terminate();

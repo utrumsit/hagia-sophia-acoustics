@@ -37,6 +37,74 @@ const AIR_POWER_ALPHA = AIR_ATTEN_DB_PER_M.map((db) => (db * Math.LN10) / 10.0);
 // Flat transparent 6-band spectral crossover compensation (zero bass-mud boost)
 const BAND_COMP = [0.82, 0.90, 1.00, 1.05, 1.05, 0.95];
 
+// ---------------------------------------------------------------------------
+// The direct sound, on the same scale as the reverberation
+// ---------------------------------------------------------------------------
+// The tracer works in energy for a source of unit power: 1 / (4 pi d^2) arrives directly, and
+// the histograms collect what arrives by way of the walls in the same unit. The audio engine
+// plays the direct sound itself (one panner per pipe zone, no convolution), so to keep the
+// balance between the two that the tracer found, it needs to know what an energy of 1 is
+// worth in the impulse responses. That is `directGain` in the result (see Step 4), and these
+// are the pieces of it. The engine calls directPathEnergy() every frame for where the
+// listener is; the tracer calls it for the same thing, so the two cannot drift apart.
+
+// The pipes stand in a case against the west wall: rays that would leave backwards (dz below
+// EMIT_BEHIND) are sent forwards instead, with dz scaled by EMIT_SQUASH (Step 1b).
+const EMIT_BEHIND = -0.22;
+const EMIT_SQUASH = 0.68;
+
+/**
+ * How much more (or less) than an even sphere a pipe zone radiates in a direction whose z
+ * component is `dirZ`: the density of the rays Step 1b emits, relative to uniform. Forwards it
+ * is between 1.46 (straight down the nave) and 2.41; behind the case nothing is emitted.
+ */
+export function sourceDirectivity(dirZ) {
+  if (dirZ < EMIT_BEHIND) return 0;
+  const k2 = EMIT_SQUASH * EMIT_SQUASH;
+  // A ray that left at dz = -s (s > 0.22) arrives at dz = c, with s^2 = c^2 / (k2 + (1 - k2) c^2).
+  const s0 = -EMIT_BEHIND;
+  const cMin = (EMIT_SQUASH * s0) / Math.sqrt(1 - (1 - k2) * s0 * s0);
+  if (dirZ < cMin) return 1;
+  const d = k2 + (1 - k2) * dirZ * dirZ;
+  return 1 + k2 / (d * Math.sqrt(d)); // 1 + ds/dc
+}
+
+/**
+ * Energy of the direct sound from a pipe zone at a listening position, in free field: before
+ * air absorption and before anything stands in the way.
+ */
+export function directPathEnergy(sourcePos, listenerPos) {
+  const dx = listenerPos[0] - sourcePos[0];
+  const dy = listenerPos[1] - sourcePos[1];
+  const dz = listenerPos[2] - sourcePos[2];
+  const dist = Math.max(0.25, Math.hypot(dx, dy, dz));
+  return {
+    dist,
+    energy: sourceDirectivity(dz / dist) / (4.0 * Math.PI * Math.max(2.0, dist * dist)),
+  };
+}
+
+/** Share of the direct energy that gets round an obstacle (the gallery rail, a pier), per band. */
+function occludedShare(band) {
+  return 0.35 * (1.0 - 0.08 * band);
+}
+
+// Air absorption of the direct sound at 500 Hz, the band the engine's single gain stands for.
+export const DIRECT_AIR_ALPHA = AIR_POWER_ALPHA[2];
+export const DIRECT_OCCLUDED_GAIN = Math.sqrt(occludedShare(2));
+
+/**
+ * What the synthesis of Step 3 makes of the tracer's energy, between 500 Hz and 1 kHz: the
+ * power gain of an impulse response at one virtual ear, per unit of traced energy, per sample
+ * of a histogram bin, before the output gain. Two things enter and nearly cancel: the ear's
+ * decode of a diffuse field (FOA_W_GAIN^2 + FOA_DIR_GAIN^2 / 3 = 0.49) and the overlap of the
+ * octave filters, which share one noise carrier and so add in amplitude (about 2.1 in power).
+ * Measured on the synthesized responses at the bench, in the nave and at the altar: 1.0 to
+ * 1.4 at 500 Hz and 1 kHz, the same at 44.1 and 48 kHz. Outside those bands the filter bank is
+ * not flat (see ARCHITECTURE.md), so this is the balance at the middle of the organ's compass.
+ */
+export const REVERB_POWER_PER_ENERGY = 1.15;
+
 function mulberry32(seed) {
   let a = seed >>> 0;
   return function rand() {
@@ -826,6 +894,9 @@ export function raycastCathedralReverb(cathedral, options = {}) {
   // Discrete early FOA reflection taps per zone
   const earlyTaps = Array.from({ length: numZones }, () => []);
   const directEnergies = new Float64Array(numZones);
+  const directBandEnergies = Array.from({ length: numZones }, () => new Float64Array(NUM_BANDS));
+  const directTimes = new Float64Array(numZones);
+  const directOccluded = new Array(numZones).fill(false);
 
   // Representative 3D visual rays (with full bounce-hit metadata for 3D overlay & Explainer Mode)
   const visualRays = [];
@@ -859,17 +930,21 @@ export function raycastCathedralReverb(cathedral, options = {}) {
       const safeDist = Math.max(0.25, dist);
       const ux = dx / safeDist, uy = dy / safeDist, uz = dz / safeDist;
       const occluded = dist > 0.35 && bvh.isOccluded(sx0, sy0, sz0, ux, uy, uz, dist);
-      const diffFactor = occluded ? 0.35 : 1.0;
+      directOccluded[zIdx] = occluded;
 
       const tDirect = safeDist / SPEED_OF_SOUND;
+      directTimes[zIdx] = tDirect;
       if (tDirect < minArrivalTime) minArrivalTime = tDirect;
 
-      const inv4PiR2 = 1.0 / (4.0 * Math.PI * Math.max(2.0, safeDist * safeDist));
+      // The same radiation pattern as the rays below, so direct and reflected sound add up to
+      // one source. (Until 2026-12-09 this was an even sphere while the rays went forwards.)
+      const freeField = directPathEnergy(zone.pos, cathedral.listener.pos).energy;
       let eDirectSum = 0;
       for (let b = 0; b < NUM_BANDS; b++) {
         const air = Math.exp(-AIR_POWER_ALPHA[b] * safeDist);
-        const bandDiff = occluded ? diffFactor * (1.0 - 0.08 * b) : 1.0;
-        eDirectSum += inv4PiR2 * air * bandDiff;
+        const bandDiff = occluded ? occludedShare(b) : 1.0;
+        directBandEnergies[zIdx][b] = freeField * air * bandDiff;
+        eDirectSum += freeField * air * bandDiff;
       }
       directEnergies[zIdx] = eDirectSum;
 
@@ -927,7 +1002,7 @@ export function raycastCathedralReverb(cathedral, options = {}) {
       let dy = yDir;
       let dz = Math.sin(theta) * rad;
 
-      if (dz < -0.22) dz = Math.abs(dz) * 0.68;
+      if (dz < EMIT_BEHIND) dz = Math.abs(dz) * EMIT_SQUASH; // see sourceDirectivity()
       const dNorm = 1.0 / Math.hypot(dx, dy, dz);
       dx *= dNorm; dy *= dNorm; dz *= dNorm;
 
@@ -1163,8 +1238,22 @@ export function raycastCathedralReverb(cathedral, options = {}) {
   const combinedBroadband = new Float64Array(numBins);
   const pooledBandW = Array.from({ length: NUM_BANDS }, () => new Float64Array(numBins));
   const bandMetrics = [];
-  let totalDirectCombined = 0;
-  for (let z = 0; z < numZones; z++) totalDirectCombined += directEnergies[z];
+  const reflectionRt60 = [];
+
+  // The histograms hold reflections only. Decay times, clarity and the direct-to-reverberant
+  // ratio are measures of everything that arrives, so the direct sound of each zone goes in
+  // at its own arrival time before they are taken. (Until 2026-12-09 it was left out: clarity
+  // near the organ came out too low, and the ratio subtracted a direct sound that was not there.)
+  const withDirect = (curve, energyOfZone) => {
+    const whole = Float64Array.from(curve);
+    let direct = 0;
+    for (let z = 0; z < numZones; z++) {
+      const e = energyOfZone(z);
+      whole[Math.min(numBins - 1, Math.floor(directTimes[z] / binSec))] += e;
+      direct += e;
+    }
+    return { whole, direct };
+  };
 
   for (let b = 0; b < NUM_BANDS; b++) {
     const bandSum = pooledBandW[b];
@@ -1174,7 +1263,10 @@ export function raycastCathedralReverb(cathedral, options = {}) {
       bandSum[i] = s;
       if (b === 2 || b === 3) combinedBroadband[i] += s * 0.5;
     }
-    const m = analyzeEnergyCurve(bandSum, binSec, totalDirectCombined / NUM_BANDS);
+    // The length of the impulse responses goes by the reflections alone, as it always has.
+    reflectionRt60.push(analyzeEnergyCurve(bandSum, binSec, 0).rt60);
+    const all = withDirect(bandSum, (z) => directBandEnergies[z][b]);
+    const m = analyzeEnergyCurve(all.whole, binSec, all.direct);
     bandMetrics.push({
       freq: OCTAVE_BANDS[b],
       rt60: m.rt60,
@@ -1184,11 +1276,12 @@ export function raycastCathedralReverb(cathedral, options = {}) {
     });
   }
 
-  const broadbandMetrics = analyzeEnergyCurve(combinedBroadband, binSec, totalDirectCombined / numZones);
+  const allBroadband = withDirect(combinedBroadband, (z) => 0.5 * (directBandEnergies[z][2] + directBandEnergies[z][3]));
+  const broadbandMetrics = analyzeEnergyCurve(allBroadband.whole, binSec, allBroadband.direct);
 
   const maxBandRt60 = Math.max(
     1.8,
-    ...bandMetrics.map((m) => (Number.isFinite(m.rt60) ? m.rt60 : 0))
+    ...reflectionRt60.map((rt) => (Number.isFinite(rt) ? rt : 0))
   );
   const irDuration = Math.min(maxDuration, Math.max(2.2, maxBandRt60 * 1.15));
   const irSamples = Math.floor(irDuration * sampleRate);
@@ -1438,6 +1531,17 @@ export function raycastCathedralReverb(cathedral, options = {}) {
     listenerPos: cathedral.listener.pos,
     bounds: cathedral.bounds,
     directDelayMs: Math.round(directDelayOffset * 1000 * 10) / 10,
+    // Energy that reaches the listener per zone and octave band, for a source of unit power:
+    // the direct path, and everything that arrives by way of the walls.
+    bandEnergies: {
+      direct: directBandEnergies.map((a) => Array.from(a)),
+      reverberant: histW.map((bands) => bands.map((h) => { let e = 0; for (let i = 0; i < irBins; i++) e += h[i]; return e; })),
+    },
+    // Gain for the engine's direct sound: a zone whose direct energy here is E is played at
+    // directGain * sqrt(E) into its panner, when the dry and wet buses stand at the same gain.
+    // The 2 is the panner's: it gives each ear half the power of a source straight ahead.
+    directGain: outputGain * Math.sqrt(2.0 * binSamples * REVERB_POWER_PER_ENERGY),
+    directOcclusion: directOccluded.map((hidden) => (hidden ? DIRECT_OCCLUDED_GAIN : 1.0)),
     outputGain,                       // what the impulse responses were multiplied by
     rawDecodePower: avgDecodePower,   // their mean decoded power before that
     visualRays,
