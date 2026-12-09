@@ -3,7 +3,9 @@
   // Build first: node tools/build_site.mjs
   "name": "grandchoeur",
   "compatibility_date": "2026-09-15",
-  "workers_dev": true,
+  // Served on the custom domains only: no workers.dev address, no preview addresses.
+  "workers_dev": false,
+  "preview_urls": false,
   "routes": [
     { "pattern": "grandchoeur.com", "custom_domain": true },
     { "pattern": "www.grandchoeur.com", "custom_domain": true },
