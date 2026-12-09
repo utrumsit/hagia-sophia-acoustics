@@ -41,6 +41,15 @@ const LOAD_VOICE_STEP_DOWN = 24;
 const LOAD_VOICE_STEP_UP = 8;
 const LOAD_CALM_WINDOWS = 10;
 
+// Open pipes have a DC blocker in the bore loop. Its phase lead cancels the loop delay near
+// 0.04 f0, which gives the loop a second resonance there, passed at DC_MODE_GAIN with the usual
+// corner of 0.01 f0. The bore filters must pass the fundamental at least DC_MODE_MARGIN more
+// strongly than that, or the pipe locks onto the resonance and speaks a buzz at about 1/25 of its
+// pitch (C7 of the 2' sounded 326 Hz instead of 8372 Hz). The corner is raised where needed
+// (see the bore DC blocker in the pipe setup).
+const DC_MODE_GAIN = 0.9694;
+const DC_MODE_MARGIN = 0.010;
+
 const STOP_DEFS = {
   // === GREAT (Grand-Orgue) ===
   great_montre16: {
@@ -476,7 +485,7 @@ function fastHash(n) {
   return ((x >>> 0) / 4294967296) * 2.0 - 1.0; // [-1, 1]
 }
 
-/** Bus limiter: linear up to 0.78, then a tanh knee that never exceeds 1. */
+/** Bus limiter: linear up to 0.78, then a tanh knee that never exceeds 1. A safety net: see gBus. */
 function softLimit(x) {
   const ax = Math.abs(x);
   if (ax <= 0.78) return x;
@@ -807,8 +816,20 @@ class PhysicalPipe {
       dispDelay = -phiAp / Math.max(1e-7, w0);
     }
 
-    // Internal bore DC blocker for open/conical pipes
-    const rDc = isStopped ? 1.0 : Math.max(0.96, Math.min(0.9997, 1.0 - 0.010 * w0));
+    // Internal bore DC blocker for open/conical pipes, corner 0.01 f0. High in the compass the
+    // bore low-passes (held below Nyquist) and the Hermite read of the delay line (at its worst,
+    // half a sample) pass the fundamental too weakly to beat the blocker's own resonance (see
+    // DC_MODE_GAIN). There the corner is raised to c*f0: the resonance then sits at
+    // th = 2*pi*f/f0 with th*tan(th) = 2*pi*c and is passed at cos(th), which is set
+    // DC_MODE_MARGIN below the fundamental. Lower pipes keep 0.01 f0 exactly; the floor on rDc
+    // leaves room for the largest corner needed (about 0.11 rad per sample).
+    const boreLpMag = lp1Mag * lp2Mag * (1.125 * Math.cos(0.5 * w0) - 0.125 * Math.cos(1.5 * w0));
+    let dcCorner = 0.010;
+    if (!isStopped && boreLpMag - DC_MODE_MARGIN < DC_MODE_GAIN) {
+      const th = Math.acos(boreLpMag - DC_MODE_MARGIN);
+      dcCorner = (th / (2.0 * Math.PI)) * Math.tan(th);
+    }
+    const rDc = isStopped ? 1.0 : Math.max(0.85, Math.min(0.9997, 1.0 - dcCorner * w0));
     this.boreDcR = rDc;
     let dcPhaseDelay = 0;
     let dcMagAtF0 = 1.0;
@@ -1865,7 +1886,12 @@ class CathedralOrganProcessor extends AudioWorkletProcessor {
       pipe.processBlock(this.zoneBufs[zi], zi === 2 ? swellWind : this.windPressure, blockSize);
     }
 
-    const gBus = 0.34;
+    // Zone-bus level. It was 0.34 until 2026-12-09: full organ then ran up to 7.6 dB over the
+    // knee of softLimit on every loud chord, and the flattened peaks came out as fuzz in the
+    // treble (up to -12 dB against the music between 8 and 16 kHz). At 0.136, 8 dB lower, the
+    // loudest passage of the repertoire stays under the knee, and OUTPUT_TRIM_DB in
+    // audio-engine.js gives the 8 dB back after the mix, where there is room for it.
+    const gBus = 0.136;
     let st0 = this.stealTails[0];
     let st1 = this.stealTails[1];
     let st2 = this.stealTails[2];
@@ -1913,7 +1939,7 @@ class CathedralOrganProcessor extends AudioWorkletProcessor {
       z2 = Number.isFinite(z2) ? softLimit(z2 * gBus) : 0;
       z3 = Number.isFinite(z3) ? softLimit(z3 * gBus) : 0;
       z4 = Number.isFinite(z4) ? softLimit(z4 * gBus) : 0;
-      consoleAct = Number.isFinite(consoleAct) ? softLimit(consoleAct * 0.16) : 0;
+      consoleAct = Number.isFinite(consoleAct) ? softLimit(consoleAct * 0.064) : 0;
 
       if (is6Ch) {
         out[0][s] = z0;

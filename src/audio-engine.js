@@ -55,6 +55,13 @@ const SCORE_EVENT_DELAY_SEC = 0.12;
  * nave viewpoint is now 7 to 8 dB below it and the altar about 10 dB (they were 3 and 5),
  * which is the distance between them and the bench that the tracer finds.
  *
+ * It was -17.8 dB until later the same day. The worklet's zone buses then came down 8 dB
+ * (gBus in organ-worklet.js), because full organ was being flattened by their soft limiter,
+ * and the trim went up by as much. With the peaks no longer flattened the loudest passages
+ * came out 0.4 dB higher, so the trim is 0.46 dB lower than that: -10.3 dB. The ends of
+ * Boëllmann's Toccata and of the opening of Widor's (the excerpt) are again the loudest, at
+ * about -1.0 dBFS, with the limiter idle.
+ *
  * OUTPUT_LIMITER is the safety net behind it. Below its threshold a DynamicsCompressorNode
  * only applies its fixed make-up gain (+0.85 dB with these values, already counted in the
  * trim), so at the calibrated level the signal passes unchanged. Above it (slider past the
@@ -63,7 +70,7 @@ const SCORE_EVENT_DELAY_SEC = 0.12;
  * turned back up faster than it dies away. Changing threshold, knee or ratio changes the
  * make-up gain, and the trim must then be measured again.
  */
-export const OUTPUT_TRIM_DB = -17.8;
+export const OUTPUT_TRIM_DB = -10.3;
 export const OUTPUT_TRIM = Math.pow(10, OUTPUT_TRIM_DB / 20);
 export const OUTPUT_LIMITER = { thresholdDb: -1.5, kneeDb: 0, ratio: 20, attackSec: 0.001, releaseSec: 1.0 };
 
@@ -80,6 +87,7 @@ const DIRECT_BUS_MAKEUP = wetBusGain(PHYSICAL_MIX) / dryBusGain(PHYSICAL_MIX);
 // Until the first trace arrives: its value for the default building at 48 kHz.
 const DEFAULT_DIRECT_GAIN = 34.5;
 const DIRECT_LEVEL_TAU_SEC = 0.06; // direct levels glide: a walk, a trace that finds a zone hidden
+const DIRECT_SHELF_HZ = 1500;        // corner of the treble loss of a zone heard round an obstacle
 
 // Changing the impulse response (see loadRaycastIR)
 const IR_SWAP_FADE_SEC = 0.28;   // crossfade of the sound entering the old and the new bank
@@ -140,6 +148,8 @@ export class OrganAudioEngine {
     // Direct-sound level, from the latest trace (see loadRaycastIR and _applyDirectLevels)
     this.directGain = DEFAULT_DIRECT_GAIN;
     this.directOcclusion = [1, 1, 1, 1, 1];
+    this.directTrebleDb = [0, 0, 0, 0, 0];
+    this.zoneDirectShelves = [];
 
     this.dryGain = null;
     this.wetGain = null;
@@ -299,9 +309,17 @@ export class OrganAudioEngine {
         // nave, so the bench sounded hardly closer to the pipes than the altar.
         this.zonePanners = [];
         this.zoneDirectGains = [];
+        this.zoneDirectShelves = [];
         for (let z = 0; z < NUM_ZONES; z++) {
           const level = this.ctx.createGain();
           level.gain.value = 0;
+
+          // Sound bent round an obstacle loses treble (the trace's directTrebleDb); 0 dB, and
+          // so no filter at all, for a zone in plain sight.
+          const shelf = this.ctx.createBiquadFilter();
+          shelf.type = 'highshelf';
+          shelf.frequency.value = DIRECT_SHELF_HZ;
+          shelf.gain.value = 0;
 
           const panner = this.ctx.createPanner();
           panner.panningModel = 'equalpower';
@@ -313,10 +331,12 @@ export class OrganAudioEngine {
 
           this._setPannerPosition(panner, this.zones[z].pos);
           this.splitter.connect(level, z);
-          level.connect(panner);
+          level.connect(shelf);
+          shelf.connect(panner);
           panner.connect(this.dryGain);
           this.zonePanners.push(panner);
           this.zoneDirectGains.push(level);
+          this.zoneDirectShelves.push(shelf);
         }
 
         // --- 2. Console Mechanical Action (Channel 5): Close-Proximity Panner ---
@@ -554,11 +574,16 @@ export class OrganAudioEngine {
       const energy = path.energy * Math.exp(-DIRECT_AIR_ALPHA * path.dist);
       const gain = this.directGain * DIRECT_BUS_MAKEUP * Math.sqrt(energy) * (this.directOcclusion[z] ?? 1);
       const param = this.zoneDirectGains[z].gain;
+      const shelf = this.zoneDirectShelves[z]?.gain;
+      const trebleDb = Math.max(-24, Math.min(0, this.directTrebleDb[z] ?? 0));
       if (immediate) {
         param.cancelScheduledValues(now);
         param.setValueAtTime(gain, now);
+        shelf?.cancelScheduledValues(now);
+        shelf?.setValueAtTime(trebleDb, now);
       } else {
         param.setTargetAtTime(gain, now, DIRECT_LEVEL_TAU_SEC);
+        shelf?.setTargetAtTime(trebleDb, now, DIRECT_LEVEL_TAU_SEC);
       }
     }
   }
@@ -796,6 +821,9 @@ export class OrganAudioEngine {
       }
       if (Array.isArray(raycastResult.directOcclusion) && raycastResult.directOcclusion.length === NUM_ZONES) {
         this.directOcclusion = raycastResult.directOcclusion.slice();
+      }
+      if (Array.isArray(raycastResult.directTrebleDb) && raycastResult.directTrebleDb.length === NUM_ZONES) {
+        this.directTrebleDb = raycastResult.directTrebleDb.slice();
       }
       this._applyDirectLevels(false);
 
