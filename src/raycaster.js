@@ -32,7 +32,11 @@ export const FOA_EAR_AZIMUTH_RAD = (70 * Math.PI) / 180; // ±70° forward-biase
 // Atmospheric air attenuation in Nepers/meter (power attenuation factor = exp(-alpha_air * d))
 // Derived from ISO 9613-1 at 20 C, 55% RH for [125, 250, 500, 1000, 2000, 4000] Hz
 const AIR_ATTEN_DB_PER_M = [0.00045, 0.0012, 0.0028, 0.0056, 0.0125, 0.032];
-const AIR_POWER_ALPHA = AIR_ATTEN_DB_PER_M.map((db) => (db * Math.LN10) / 10.0);
+const toPowerAlpha = (db) => (db * Math.LN10) / 10.0;
+const MILD_AIR_POWER_ALPHA = AIR_ATTEN_DB_PER_M.map(toPowerAlpha);
+// Dry air (`params.furnish.dryAir`): a heated building in a frost, 15 C and 20% RH (ISO 9613-2,
+// table 2). Dry air takes much more of the treble: at 4 kHz nearly three times as much.
+const DRY_AIR_POWER_ALPHA = [0.0006, 0.0012, 0.0027, 0.0082, 0.0282, 0.0888].map(toPowerAlpha);
 
 // Flat transparent 6-band spectral crossover compensation (zero bass-mud boost)
 const BAND_COMP = [0.82, 0.90, 1.00, 1.05, 1.05, 0.95];
@@ -84,14 +88,111 @@ export function directPathEnergy(sourcePos, listenerPos) {
   };
 }
 
-/** Share of the direct energy that gets round an obstacle (the gallery rail, a pier), per band. */
-function occludedShare(band) {
-  return 0.35 * (1.0 - 0.08 * band);
+// Air absorption of the direct sound at 500 Hz, the band the engine's single gain stands for.
+export const DIRECT_AIR_ALPHA = MILD_AIR_POWER_ALPHA[2];
+
+// ---------------------------------------------------------------------------
+// The direct sound round an obstacle
+// ---------------------------------------------------------------------------
+// A pipe division the listener cannot see is still heard directly, bent round whatever hides
+// it: weaker, and duller the further the sound has to bend. The loss is Maekawa's for a
+// screen, 10 log10(3 + 20 N) dB with N = 2 * detour * f / c, where the detour is how much
+// longer the shortest path with one bend is than the straight line. Behind a pier that is a
+// few decibels in the bass; deep in a transept arm, out of sight of the whole organ, about
+// 15 dB at 500 Hz and 23 dB at 4 kHz. (Until 2026-12-09 anything hidden lost a flat 4.6 dB.)
+const BEND_DIRECTIONS = 12;                      // directions tried round the straight line
+const BEND_RADII = [0.25, 0.5, 1, 2, 4, 8, 16];  // metres off the line, then bisected
+const BEND_MOST_LOSS = 10 ** -2.5;               // a single edge hides no more than about 25 dB
+const BEND_NO_PATH = 10 ** -3.0;                 // no path with one bend: two corners to turn
+
+function clearBetween(bvh, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  const d = Math.hypot(dx, dy, dz);
+  if (d < 2e-3) return true;
+  return !bvh.isOccluded(a[0], a[1], a[2], dx / d, dy / d, dz / d, d - 1e-3);
 }
 
-// Air absorption of the direct sound at 500 Hz, the band the engine's single gain stands for.
-export const DIRECT_AIR_ALPHA = AIR_POWER_ALPHA[2];
-export const DIRECT_OCCLUDED_GAIN = Math.sqrt(occludedShare(2));
+/**
+ * How much longer (m) than the straight line the shortest path from a to b is that bends once
+ * and is clear on both legs; Infinity if none was found. The bend is looked for round three
+ * points of the line: where it first meets something from either end, and half way between.
+ */
+function bendDetour(bvh, a, b) {
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const d = Math.hypot(ab[0], ab[1], ab[2]);
+  if (d < 1e-3) return 0;
+  const u = [ab[0] / d, ab[1] / d, ab[2] / d];
+  // Two unit vectors across the line
+  const axis = Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  let e1 = [u[1] * axis[2] - u[2] * axis[1], u[2] * axis[0] - u[0] * axis[2], u[0] * axis[1] - u[1] * axis[0]];
+  const e1Len = Math.hypot(e1[0], e1[1], e1[2]);
+  e1 = [e1[0] / e1Len, e1[1] / e1Len, e1[2] / e1Len];
+  const e2 = [u[1] * e1[2] - u[2] * e1[1], u[2] * e1[0] - u[0] * e1[2], u[0] * e1[1] - u[1] * e1[0]];
+
+  const fromA = bvh.intersectClosest(a[0], a[1], a[2], u[0], u[1], u[2], d);
+  const tA = fromA ? fromA.t : d * 0.5;
+  const fromB = bvh.intersectClosest(b[0], b[1], b[2], -u[0], -u[1], -u[2], d);
+  const tB = fromB ? d - fromB.t : d * 0.5;
+
+  const p = [0, 0, 0];
+  let best = Infinity;
+  for (const t of [tA, 0.5 * (tA + tB), tB]) {
+    for (let k = 0; k < BEND_DIRECTIONS; k++) {
+      const ang = (k / BEND_DIRECTIONS) * 2 * Math.PI;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const cx = e1[0] * ca + e2[0] * sa, cy = e1[1] * ca + e2[1] * sa, cz = e1[2] * ca + e2[2] * sa;
+      const reaches = (r) => {
+        p[0] = a[0] + u[0] * t + cx * r;
+        p[1] = a[1] + u[1] * t + cy * r;
+        p[2] = a[2] + u[2] * t + cz * r;
+        return clearBetween(bvh, a, p) && clearBetween(bvh, p, b);
+      };
+      let lo = 0;
+      let hi = -1;
+      for (const r of BEND_RADII) {
+        if (reaches(r)) { hi = r; break; }
+        lo = r;
+      }
+      if (hi < 0) continue;
+      for (let i = 0; i < 6; i++) {
+        const mid = 0.5 * (lo + hi);
+        if (reaches(mid)) hi = mid; else lo = mid;
+      }
+      const detour = Math.hypot(t, hi) + Math.hypot(d - t, hi) - d;
+      if (detour < best) best = detour;
+    }
+  }
+  return best;
+}
+
+/**
+ * Share of a pipe zone's direct energy that reaches the listener, per band: 1 with a clear
+ * line of sight. A division is a few metres of pipes, so it is judged at five points of its
+ * footprint; what can be seen arrives whole, the rest bent (see above).
+ */
+function directShare(bvh, zonePos, spreadX, spreadY, listenerPos) {
+  const share = new Float64Array(NUM_BANDS);
+  const points = [
+    [0, 0], [-0.35 * spreadX, 0], [0.35 * spreadX, 0], [0, -0.35 * spreadY], [0, 0.35 * spreadY],
+  ];
+  let centreHidden = false;
+  for (let i = 0; i < points.length; i++) {
+    const from = [zonePos[0] + points[i][0], zonePos[1] + points[i][1], zonePos[2]];
+    if (clearBetween(bvh, from, listenerPos)) {
+      for (let b = 0; b < NUM_BANDS; b++) share[b] += 1;
+      continue;
+    }
+    if (i === 0) centreHidden = true;
+    const detour = bendDetour(bvh, from, listenerPos);
+    for (let b = 0; b < NUM_BANDS; b++) {
+      if (!Number.isFinite(detour)) { share[b] += BEND_NO_PATH; continue; }
+      const fresnel = (2 * detour * OCTAVE_BANDS[b]) / SPEED_OF_SOUND;
+      share[b] += Math.max(BEND_MOST_LOSS, 1 / (3 + 20 * fresnel));
+    }
+  }
+  for (let b = 0; b < NUM_BANDS; b++) share[b] /= points.length;
+  return { share, centreHidden };
+}
 
 /**
  * What the synthesis of Step 3 makes of the tracer's energy, between 500 Hz and 1 kHz: the
@@ -840,6 +941,7 @@ export function raycastCathedralReverb(cathedral, options = {}) {
   const maxDuration = Math.max(2.0, Math.min(10.5, options.maxDuration || 8.5));
   const damping = cathedral.params.damping ?? 1.0;
   const scatteringMult = cathedral.params.scattering ?? 1.0;
+  const AIR_POWER_ALPHA = cathedral.params.furnish?.dryAir ? DRY_AIR_POWER_ALPHA : MILD_AIR_POWER_ALPHA;
   const seed = options.seed ?? 1337;
 
   const zones =
@@ -897,6 +999,7 @@ export function raycastCathedralReverb(cathedral, options = {}) {
   const directBandEnergies = Array.from({ length: numZones }, () => new Float64Array(NUM_BANDS));
   const directTimes = new Float64Array(numZones);
   const directOccluded = new Array(numZones).fill(false);
+  const directShares = Array.from({ length: numZones }, () => new Float64Array(NUM_BANDS).fill(1));
 
   // Representative 3D visual rays (with full bounce-hit metadata for 3D overlay & Explainer Mode)
   const visualRays = [];
@@ -929,8 +1032,15 @@ export function raycastCathedralReverb(cathedral, options = {}) {
       const dist = Math.hypot(dx, dy, dz);
       const safeDist = Math.max(0.25, dist);
       const ux = dx / safeDist, uy = dy / safeDist, uz = dz / safeDist;
-      const occluded = dist > 0.35 && bvh.isOccluded(sx0, sy0, sz0, ux, uy, uz, dist);
+      // What stands in the way, and how much of the zone gets round it (the same footprint as
+      // the rays of Step 1b)
+      const through = dist > 0.35
+        ? directShare(bvh, zone.pos, zIdx === 2 ? 1.5 : 1.1, zIdx === 0 || zIdx === 4 ? 1.8 : 1.3, cathedral.listener.pos)
+        : null;
+      const occluded = Boolean(through && through.centreHidden);
       directOccluded[zIdx] = occluded;
+      if (through) directShares[zIdx].set(through.share);
+      const midShare = directShares[zIdx][2];
 
       const tDirect = safeDist / SPEED_OF_SOUND;
       directTimes[zIdx] = tDirect;
@@ -942,7 +1052,7 @@ export function raycastCathedralReverb(cathedral, options = {}) {
       let eDirectSum = 0;
       for (let b = 0; b < NUM_BANDS; b++) {
         const air = Math.exp(-AIR_POWER_ALPHA[b] * safeDist);
-        const bandDiff = occluded ? occludedShare(b) : 1.0;
+        const bandDiff = directShares[zIdx][b];
         directBandEnergies[zIdx][b] = freeField * air * bandDiff;
         eDirectSum += freeField * air * bandDiff;
       }
@@ -961,11 +1071,11 @@ export function raycastCathedralReverb(cathedral, options = {}) {
             time: tDirect,
             order: 0,
             matKey: 'listener',
-            energy: occluded ? 0.35 : 1.0,
+            energy: midShare,
           },
         ],
         hitListener: !occluded,
-        energy: occluded ? 0.35 : 1.0,
+        energy: midShare,
         order: 0,
       });
 
@@ -1541,7 +1651,10 @@ export function raycastCathedralReverb(cathedral, options = {}) {
     // directGain * sqrt(E) into its panner, when the dry and wet buses stand at the same gain.
     // The 2 is the panner's: it gives each ear half the power of a source straight ahead.
     directGain: outputGain * Math.sqrt(2.0 * binSamples * REVERB_POWER_PER_ENERGY),
-    directOcclusion: directOccluded.map((hidden) => (hidden ? DIRECT_OCCLUDED_GAIN : 1.0)),
+    // For the engine's direct sound, per zone: the gain of what gets round whatever is in the
+    // way (500 Hz), and how much more than that the treble loses (2 and 4 kHz against 500 Hz, dB)
+    directOcclusion: directShares.map((share) => Math.sqrt(share[2])),
+    directTrebleDb: directShares.map((share) => 10 * Math.log10(Math.sqrt(share[4] * share[5]) / share[2])),
     outputGain,                       // what the impulse responses were multiplied by
     rawDecodePower: avgDecodePower,   // their mean decoded power before that
     visualRays,

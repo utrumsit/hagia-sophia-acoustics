@@ -27,7 +27,7 @@ import { MediaControls } from './media-controls.js';
 const BLACK_PCS = new Set([1, 3, 6, 8, 10]);
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
-const VIEW_NAMES = { console: 'the console', nave: 'the nave', pipes: 'the pipes', altar: 'the altar' };
+const VIEW_NAMES = { console: 'the console', nave: 'the nave', pipes: 'the pipes', altar: 'the altar', chapel: 'the side chapel' };
 const YOUR_FILES = 'Your files'; // programme group for MIDI files the visitor opens
 const TOUR_SEEN_KEY = 'organ.tourSeen';
 const NARROW_SCREEN = '(max-width: 860px)';
@@ -214,6 +214,8 @@ class CathedralOrganApp {
       listenerX: 0,
       listenerY: CONSOLE_BENCH_CAMERA?.pos?.[1] ?? 8.95,
       listenerZ: CONSOLE_BENCH_CAMERA?.pos?.[2] ?? 5.95,
+      // What has been brought in from the Acoustics panel (FURNISHINGS in cathedral-geometry.js)
+      furnish: {},
     };
     this.numRays = 3000;
     this.showRaysOverlay = false;
@@ -564,6 +566,12 @@ class CathedralOrganApp {
         return { pos: [4.5, 11.2, 11.5], lookAt: [0, 10.8, 4.2] };
       case 'altar':
         return { pos: [0, 3.2, Math.max(20, L - 10)], lookAt: [0, 9.2, 4.2] };
+      case 'chapel': {
+        // Deep in the north transept arm, out of sight of the organ, looking back to the crossing
+        const halfW = (this.cathedralParams.width || 18) * 0.5;
+        const reach = Math.min(halfW * 1.85, halfW + 11);
+        return { pos: [-(halfW + (reach - halfW) * 0.62), 1.75, L * 0.705], lookAt: [0, 6.5, L * 0.5] };
+      }
       case 'explainer':
         return { pos: [4.8, 10.4, Math.min(34, L * 0.55)], lookAt: [-0.8, 8.6, Math.min(11, L * 0.18)] };
       default:
@@ -613,13 +621,33 @@ class CathedralOrganApp {
     this.camera.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
   }
 
+  /**
+   * Keeps the viewpoint inside the plan of the building: the nave and its aisles from end to
+   * end, and the two transept arms level with the crossing. Pushed against a wall, the walker
+   * slides along it. (The acoustic model allows the same places: `inArm` in
+   * cathedral-geometry.js.)
+   */
   _clampCameraPosition(vec) {
-    const halfW = (this.cathedralParams.width || 18) * 0.5 - 1.1;
-    const maxZ = (this.cathedralParams.length || 62) - 2.2;
+    const halfW = (this.cathedralParams.width || 18) * 0.5;
+    const length = this.cathedralParams.length || 62;
     const maxY = (this.cathedralParams.vaultHeight || 24) - 2.2;
-    vec.x = clamp(vec.x, -halfW, halfW);
     vec.y = clamp(vec.y, 1.45, maxY);
-    vec.z = clamp(vec.z, 2.2, maxZ);
+    vec.z = clamp(vec.z, 2.2, length - 2.2);
+
+    const mainHalf = halfW - 1.1;
+    const beyond = Math.abs(vec.x) - mainHalf;
+    if (beyond <= 0) return;
+    const armHalf = Math.min(halfW * 1.85, halfW + 11) - 1.3;
+    const armZ0 = length * 0.58 + 1.6;
+    const armZ1 = length * 0.78 - 1.6;
+    const outside = vec.z < armZ0 ? armZ0 - vec.z : vec.z > armZ1 ? vec.z - armZ1 : 0;
+    if (outside < beyond) {
+      // In an arm, or nearer to one than to the aisle
+      vec.z = clamp(vec.z, armZ0, armZ1);
+      vec.x = clamp(vec.x, -armHalf, armHalf);
+    } else {
+      vec.x = clamp(vec.x, -mainHalf, mainHalf);
+    }
   }
 
   _pushListenerPoseToAudio() {
@@ -1002,7 +1030,7 @@ class CathedralOrganApp {
     const speed = 7.5; // m/s smooth walk through the 62m nave
     this.camera.getWorldDirection(this._walkFwd);
     // Keep horizontal walk level when on the nave floor; allow 3D fly-walk in elevated views
-    if (this.currentView === 'nave' || this.currentView === 'altar') {
+    if (this.currentView === 'nave' || this.currentView === 'altar' || this.currentView === 'chapel') {
       this._walkFwd.y = 0;
     }
     if (this._walkFwd.lengthSq() > 1e-6) this._walkFwd.normalize();
@@ -1719,6 +1747,16 @@ class CathedralOrganApp {
     bindRoomSlider('p-damping', 'v-damping', 'damping', (v) => `${v.toFixed(2)}×`, (v) => `${v.toFixed(2)} times the default`, false);
     bindRoomSlider('p-rays', 'v-rays', null, (v) => `${v}`, (v) => `${v} rays`, false);
 
+    // What is brought into the building: each switch changes the acoustic model, and the scene
+    // where there is something to see
+    document.querySelectorAll('[data-furnish]').forEach((box) => {
+      box.addEventListener('change', () => {
+        this.cathedralParams.furnish = { ...this.cathedralParams.furnish, [box.dataset.furnish]: box.checked };
+        this.sceneManager.setFurnishings(this.cathedralParams.furnish);
+        this._scheduleRaycast(130);
+      });
+    });
+
     document.getElementById('btn-clapper')?.addEventListener('click', async () => {
       await this._ensureAudio();
       this._fireAcousticClapper();
@@ -2044,11 +2082,12 @@ class CathedralOrganApp {
 
       if (e.repeat) return;
 
-      // Quick camera viewpoint hotkeys (1-4)
+      // Quick camera viewpoint hotkeys (1-5)
       if (e.code === 'Digit1') { this._setCameraView('console'); return; }
       if (e.code === 'Digit2') { this._setCameraView('nave'); return; }
       if (e.code === 'Digit3') { this._setCameraView('pipes'); return; }
       if (e.code === 'Digit4') { this._setCameraView('altar'); return; }
+      if (e.code === 'Digit5') { this._setCameraView('chapel'); return; }
 
       if (e.code === 'KeyZ') { this._shiftOctave(-12); return; }
       if (e.code === 'KeyX') { this._shiftOctave(12); return; }

@@ -67,7 +67,87 @@ export const MATERIALS = {
     color: 'rgba(168, 108, 52, 0.28)',
     stroke: 'rgba(228, 168, 92, 0.65)',
   },
+  // What can be brought into the building (see FURNISHINGS below). Published absorption
+  // coefficients of the usual kind: heavy carpet on underlay; wool hangings a hand's width
+  // off the wall; a seated congregation per square metre of floor it occupies; the porous
+  // "acoustic stone" tile set into many vaults in the 1920s.
+  carpet: {
+    name: 'Carpet',
+    absorption: [0.08, 0.24, 0.57, 0.69, 0.71, 0.73],
+    scattering: 0.30,
+    color: 'rgba(122, 28, 36, 0.22)',
+    stroke: 'rgba(176, 58, 66, 0.45)',
+  },
+  tapestry: {
+    name: 'Wool Tapestry',
+    absorption: [0.10, 0.28, 0.50, 0.70, 0.72, 0.68],
+    scattering: 0.35,
+    color: 'rgba(92, 70, 110, 0.24)',
+    stroke: 'rgba(150, 118, 170, 0.50)',
+  },
+  congregation: {
+    name: 'Congregation',
+    absorption: [0.39, 0.57, 0.80, 0.94, 0.92, 0.87],
+    scattering: 0.75,
+    color: 'rgba(110, 96, 86, 0.26)',
+    stroke: 'rgba(170, 150, 136, 0.50)',
+  },
+  vault_tile: {
+    name: 'Sound-absorbing Vault Tile',
+    absorption: [0.12, 0.25, 0.42, 0.55, 0.58, 0.55],
+    scattering: 0.40,
+    color: 'rgba(170, 158, 140, 0.12)',
+    stroke: 'rgba(218, 200, 170, 0.40)',
+  },
 };
+
+/**
+ * Things that can be brought into the building, as flags of `params.furnish`. Each one changes
+ * the triangles or their materials below (dry air changes the tracer's air absorption instead,
+ * see raycaster.js). The app draws what can be drawn in src/scene/room-furnishings.js, from
+ * the same dimensions (`furnishingPlan`).
+ */
+export const FURNISHINGS = ['carpet', 'tapestries', 'congregation', 'noPews', 'vaultTile', 'dryAir'];
+
+/**
+ * Where the carpet and the tapestries are, for a building of these dimensions: shared by the
+ * acoustic model here and the visible scene, so what is heard is what is seen. Tapestries are
+ * [x0, z0, x1, z1] runs along a wall, hung between `tapestryY0` and `tapestryY1`.
+ */
+export function furnishingPlan(dims) {
+  const { length: L, width: W, loftDepth } = dims;
+  const halfW = W * 0.5;
+  const zTranseptStart = L * 0.58;
+  const zTranseptEnd = L * 0.78;
+  const halfTranseptW = Math.min(halfW * 1.85, halfW + 11);
+  const carpetZ0 = loftDepth + 0.6;
+  // One hanging to each aisle bay, on both aisle walls
+  const bays = Math.max(3, Math.round((zTranseptStart - carpetZ0) / 7.4));
+  const bayLen = (zTranseptStart - carpetZ0) / bays;
+  const off = 0.3; // in front of the wall face and its blind arcade
+  const runs = [];
+  for (const sign of [-1, 1]) {
+    const x = sign * (halfW - 0.3 - off);
+    for (let i = 0; i < bays; i++) {
+      const za = carpetZ0 + i * bayLen;
+      runs.push([x, za + 0.75, x, za + bayLen - 0.75]);
+    }
+    // The transept arm: its end wall and the outer half of each side wall
+    const xe = sign * (halfTranseptW - 0.2 - off);
+    const zw = zTranseptStart + 0.5 + off;
+    const ze = zTranseptEnd - 0.5 - off;
+    const xr = sign * (halfW + 0.15 + 0.7);
+    runs.push([xe, zw + 0.5, xe, ze - 0.5]);
+    runs.push([xr, zw, xe - sign * 0.6, zw]);
+    runs.push([xr, ze, xe - sign * 0.6, ze]);
+  }
+  return {
+    carpet: { x0: -(halfW - 0.75), x1: halfW - 0.75, z0: carpetZ0, z1: zTranseptStart - 0.4 },
+    tapestryY0: 0.62,
+    tapestryY1: 2.72,
+    tapestries: runs,
+  };
+}
 
 export const DEFAULT_CATHEDRAL_PARAMS = {
   length: 62,         // Nave + transept + apse total length (m)
@@ -107,6 +187,7 @@ function normalize3(v) {
  */
 export function buildCathedralGeometry(userParams = {}) {
   const p = { ...DEFAULT_CATHEDRAL_PARAMS, ...userParams };
+  const furnish = p.furnish || {};
   const L = Math.max(24, Math.min(110, p.length));
   const W = Math.max(10, Math.min(34, p.width));
   const H = Math.max(10, Math.min(44, p.vaultHeight));
@@ -181,12 +262,14 @@ export function buildCathedralGeometry(userParams = {}) {
     ];
   }
 
-  function extrudeSection(z0, z1, hw = halfW, apex = H, includeSideWalls = true) {
+  const vaultMat = furnish.vaultTile ? 'vault_tile' : 'vault';
+
+  function extrudeSection(z0, z1, hw = halfW, apex = H, includeSideWalls = true, floorMat = 'marble') {
     const p0 = naveProfile(z0, hw, apex);
     const p1 = naveProfile(z1, hw, apex);
 
-    // Floor (marble)
-    addQuad(p0[0], p0[8], p1[8], p1[0], 'marble', 'floor', true);
+    // Floor
+    if (floorMat) addQuad(p0[0], p0[8], p1[8], p1[0], floorMat, 'floor', true);
 
     if (includeSideWalls) {
       // Left lower limestone wall
@@ -200,10 +283,10 @@ export function buildCathedralGeometry(userParams = {}) {
     }
 
     // Pointed ribbed Gothic vault (4 facets)
-    addQuad(p0[2], p1[2], p1[3], p0[3], 'vault', 'vault', true);
-    addQuad(p0[3], p1[3], p1[4], p0[4], 'vault', 'vault', true);
-    addQuad(p0[4], p1[4], p1[5], p0[5], 'vault', 'vault', true);
-    addQuad(p0[5], p1[5], p1[6], p0[6], 'vault', 'vault', true);
+    addQuad(p0[2], p1[2], p1[3], p0[3], vaultMat, 'vault', true);
+    addQuad(p0[3], p1[3], p1[4], p0[4], vaultMat, 'vault', true);
+    addQuad(p0[4], p1[4], p1[5], p0[5], vaultMat, 'vault', true);
+    addQuad(p0[5], p1[5], p1[6], p0[6], vaultMat, 'vault', true);
   }
 
   // 1. Nave (West wall to Transept crossing)
@@ -211,7 +294,29 @@ export function buildCathedralGeometry(userParams = {}) {
   for (let i = 0; i < numNaveBays; i++) {
     const za = zWest + (zTranseptStart - zWest) * (i / numNaveBays);
     const zb = zWest + (zTranseptStart - zWest) * ((i + 1) / numNaveBays);
-    extrudeSection(za, zb, halfW, H, true);
+    extrudeSection(za, zb, halfW, H, true, furnish.carpet ? null : 'marble');
+  }
+  // With carpet the nave floor is laid here instead: carpet from the front of the loft to the
+  // crossing (under the pews it is out of reach of the sound either way), marble round it
+  {
+    const plan = furnishingPlan({ length: L, width: W, loftDepth });
+    const strip = (za, zb, x0, x1, mat) => {
+      if (zb - za > 1e-4 && x1 - x0 > 1e-4) addQuad([x0, 0, za], [x1, 0, za], [x1, 0, zb], [x0, 0, zb], mat, 'floor', true);
+    };
+    if (furnish.carpet) {
+      const c = plan.carpet;
+      strip(zWest, c.z0, -halfW, halfW, 'marble');
+      strip(c.z0, c.z1, -halfW, c.x0, 'marble');
+      strip(c.z0, c.z1, c.x0, c.x1, 'carpet');
+      strip(c.z0, c.z1, c.x1, halfW, 'marble');
+      strip(c.z1, zTranseptStart, -halfW, halfW, 'marble');
+    }
+    // Tapestries: one face each, a little off the wall behind
+    if (furnish.tapestries) {
+      for (const [x0, z0, x1, z1] of plan.tapestries) {
+        addQuad([x0, plan.tapestryY0, z0], [x1, plan.tapestryY0, z1], [x1, plan.tapestryY1, z1], [x0, plan.tapestryY1, z0], 'tapestry', 'furnishing', true);
+      }
+    }
   }
 
   // 2. West End Wall (z = 0) with stained glass Rose Window panel
@@ -234,10 +339,10 @@ export function buildCathedralGeometry(userParams = {}) {
     addQuad(c0[0], c0[8], c1[8], c1[0], 'marble', 'floor', true);
 
     // Lantern vault ceiling above crossing
-    addQuad(c0[2], c1[2], c1[3], c0[3], 'vault', 'vault', true);
-    addQuad(c0[3], c1[3], c1[4], c0[4], 'vault', 'vault', true);
-    addQuad(c0[4], c1[4], c1[5], c0[5], 'vault', 'vault', true);
-    addQuad(c0[5], c1[5], c1[6], c0[6], 'vault', 'vault', true);
+    addQuad(c0[2], c1[2], c1[3], c0[3], vaultMat, 'vault', true);
+    addQuad(c0[3], c1[3], c1[4], c0[4], vaultMat, 'vault', true);
+    addQuad(c0[4], c1[4], c1[5], c0[5], vaultMat, 'vault', true);
+    addQuad(c0[5], c1[5], c1[6], c0[6], vaultMat, 'vault', true);
 
     // Step closure between nave vault apex and higher crossing lantern
     addTri(n0[3], n0[4], c0[4], 'limestone', 'vault');
@@ -281,10 +386,10 @@ export function buildCathedralGeometry(userParams = {}) {
       addQuad(aIn[8], aIn[7], aOut[7], aOut[8], 'limestone', 'wall', true);
       addQuad(aIn[7], aIn[6], aOut[6], aOut[7], 'stained_glass', 'glass', true);
       // Arm pointed vault
-      addQuad(aIn[2], aOut[2], aOut[3], aIn[3], 'vault', 'vault', true);
-      addQuad(aIn[3], aOut[3], aOut[4], aIn[4], 'vault', 'vault', true);
-      addQuad(aIn[4], aOut[4], aOut[5], aIn[5], 'vault', 'vault', true);
-      addQuad(aIn[5], aOut[5], aOut[6], aIn[6], 'vault', 'vault', true);
+      addQuad(aIn[2], aOut[2], aOut[3], aIn[3], vaultMat, 'vault', true);
+      addQuad(aIn[3], aOut[3], aOut[4], aIn[4], vaultMat, 'vault', true);
+      addQuad(aIn[4], aOut[4], aOut[5], aIn[5], vaultMat, 'vault', true);
+      addQuad(aIn[5], aOut[5], aOut[6], aIn[6], vaultMat, 'vault', true);
 
       // End wall with grand transept Rose Window
       addQuad(aOut[0], aOut[1], aOut[7], aOut[8], 'limestone', 'wall', true);
@@ -328,15 +433,15 @@ export function buildCathedralGeometry(userParams = {}) {
 
       const m0 = [x0 * 0.55, hMidVault, z0 * 0.55 + apseApex[2] * 0.45];
       const m1 = [x1 * 0.55, hMidVault, z1 * 0.55 + apseApex[2] * 0.45];
-      addQuad([x0, hSpring, z0], [x1, hSpring, z1], m1, m0, 'vault', 'vault', true);
-      addTri(m0, m1, apseApex, 'vault', 'vault');
-      edges.push([m0, apseApex, 'vault', 'vault']);
+      addQuad([x0, hSpring, z0], [x1, hSpring, z1], m1, m0, vaultMat, 'vault', true);
+      addTri(m0, m1, apseApex, vaultMat, 'vault');
+      edges.push([m0, apseApex, vaultMat, 'vault']);
     }
     const pChoir = naveProfile(zApseStart, halfW, H);
-    addTri(pChoir[3], pChoir[4], apseApex, 'vault', 'vault');
-    addTri(pChoir[4], pChoir[5], apseApex, 'vault', 'vault');
-    addTri(pChoir[2], pChoir[3], [apsePts[0][0] * 0.55, hMidVault, apsePts[0][1] * 0.55 + apseApex[2] * 0.45], 'vault', 'vault');
-    addTri(pChoir[5], pChoir[6], [apsePts[5][0] * 0.55, hMidVault, apsePts[5][1] * 0.55 + apseApex[2] * 0.45], 'vault', 'vault');
+    addTri(pChoir[3], pChoir[4], apseApex, vaultMat, 'vault');
+    addTri(pChoir[4], pChoir[5], apseApex, vaultMat, 'vault');
+    addTri(pChoir[2], pChoir[3], [apsePts[0][0] * 0.55, hMidVault, apsePts[0][1] * 0.55 + apseApex[2] * 0.45], vaultMat, 'vault');
+    addTri(pChoir[5], pChoir[6], [apsePts[5][0] * 0.55, hMidVault, apsePts[5][1] * 0.55 + apseApex[2] * 0.45], vaultMat, 'vault');
   }
 
   // 6. West Organ Loft / Gallery & Monumental Buffet d'Orgue Case
@@ -444,8 +549,13 @@ export function buildCathedralGeometry(userParams = {}) {
       const pewHalfW = 0.5 * (pewOuterX - aisleHalfW);
       const pewCenterZ = 0.5 * (pewZ0 + pewZ1);
       const pewHalfL = 0.5 * (pewZ1 - pewZ0);
-      addBox(-pewCenterX, 0, pewCenterZ, pewHalfW, 0.95, pewHalfL, 'oak_pews', 'pews');
-      addBox(pewCenterX, 0, pewCenterZ, pewHalfW, 0.95, pewHalfL, 'oak_pews', 'pews');
+      // A congregation fills the same two blocks, seated in the pews or standing where they were
+      const blockMat = furnish.congregation ? 'congregation' : 'oak_pews';
+      const blockH = furnish.congregation ? (furnish.noPews ? 1.6 : 1.25) : 0.95;
+      if (furnish.congregation || !furnish.noPews) {
+        addBox(-pewCenterX, 0, pewCenterZ, pewHalfW, blockH, pewHalfL, blockMat, 'pews');
+        addBox(pewCenterX, 0, pewCenterZ, pewHalfW, blockH, pewHalfL, blockMat, 'pews');
+      }
     }
   }
 
@@ -468,10 +578,13 @@ export function buildCathedralGeometry(userParams = {}) {
   const consolePos = [0, Number((loftY + 1.2).toFixed(3)), Number((loftDepth - 0.5).toFixed(3))];
 
   // Smart interior clamping for listener (preserves Organist Bench, Pipes, Nave & High Altar POVs!)
-  const clampedX = Math.max(-halfW + 0.85, Math.min(halfW - 0.85, p.listenerX));
   let clampedY = Math.max(0.85, Math.min(H * 0.82, p.listenerY));
   const minZ = clampedY >= loftY - 0.4 ? Math.max(4.6, loftDepth - 0.8) : 1.5;
   const clampedZ = Math.max(minZ, Math.min(zEast - 2.2, p.listenerZ));
+  // The nave's width, or a transept arm's where the listener stands level with one
+  const inArm = clampedZ >= zTranseptStart + 0.85 && clampedZ <= zTranseptEnd - 0.85;
+  const reachX = (inArm ? halfTranseptW : halfW) - 0.85;
+  const clampedX = Math.max(-reachX, Math.min(reachX, p.listenerX));
   // Avoid placing listener embedded directly inside the timber gallery floor slab
   if (clampedZ <= loftDepth + 1.1 && Math.abs(clampedY - loftY) < 0.35) {
     clampedY = loftY + 0.55;

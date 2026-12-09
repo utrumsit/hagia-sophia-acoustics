@@ -11,6 +11,11 @@
  * that position once, the gain found there is kept for as long as the building stays the
  * same, and every other position is scaled by it. From the reference position the result is
  * exactly what it would be without one.
+ *
+ * What is brought into the building (`params.furnish`: carpet, tapestries, a congregation...)
+ * is traced against the gain of the same building bare. The pipes are then as loud as they
+ * were and the reverberation is weaker by what the furnishings take, as it would be; scaled
+ * to its own power, a furnished building would only ring for a shorter time at the old level.
  */
 import { buildCathedralGeometry } from './cathedral-geometry.js';
 import { raycastCathedralReverb } from './raycaster.js';
@@ -20,8 +25,12 @@ const referenceGains = new Map();
 const MAX_REFERENCE_GAINS = 6;
 
 function buildingKey(params, options, referenceListener) {
-  const { listenerX, listenerY, listenerZ, listenerYaw, ...building } = params;
+  const { listenerX, listenerY, listenerZ, listenerYaw, furnish, ...building } = params;
   return JSON.stringify([building, options, referenceListener]);
+}
+
+function isFurnished(params) {
+  return Boolean(params.furnish) && Object.values(params.furnish).some(Boolean);
 }
 
 function samePlace(a, b) {
@@ -39,6 +48,7 @@ function trace(params, options, referenceListener) {
   if (gain === undefined) {
     const atReference = buildCathedralGeometry({
       ...params,
+      furnish: undefined,
       listenerX: referenceListener[0],
       listenerY: referenceListener[1],
       listenerZ: referenceListener[2],
@@ -48,7 +58,7 @@ function trace(params, options, referenceListener) {
     if (referenceGains.size >= MAX_REFERENCE_GAINS) referenceGains.delete(referenceGains.keys().next().value);
     referenceGains.set(key, gain);
     // Asked for the reference position itself (the app starts there): this is the answer.
-    if (samePlace(atReference.listener.pos, cathedral.listener.pos)) return referenceResult;
+    if (!isFurnished(params) && samePlace(atReference.listener.pos, cathedral.listener.pos)) return referenceResult;
   }
   return raycastCathedralReverb(cathedral, { ...options, outputGain: gain });
 }
@@ -84,6 +94,7 @@ self.onmessage = (e) => {
           outputGain: result.outputGain,
           directGain: result.directGain,
           directOcclusion: result.directOcclusion,
+          directTrebleDb: result.directTrebleDb,
           bandEnergies: result.bandEnergies,
           visualRays: result.visualRays,
           listenerArrivals: result.listenerArrivals,

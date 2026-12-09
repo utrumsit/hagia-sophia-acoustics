@@ -29,7 +29,7 @@
     }
   }
   </script>
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
   <script>
     // Show the opening screen only once its typefaces are in, so the title never reflows.
     (function () {
@@ -146,6 +146,7 @@
         <button type="button" class="seg-btn cam-btn" data-view="nave" aria-pressed="false">Nave</button>
         <button type="button" class="seg-btn cam-btn" data-view="pipes" aria-pressed="false">Pipes</button>
         <button type="button" class="seg-btn cam-btn" data-view="altar" aria-pressed="false">Altar</button>
+        <button type="button" class="seg-btn cam-btn" data-view="chapel" aria-pressed="false">Chapel</button>
       </div>
 
       <nav class="panel-toggles" aria-label="Panels">
@@ -267,6 +268,19 @@
             <div class="field-head"><label for="p-damping">Stone absorption</label><output id="v-damping" for="p-damping">1.00×</output></div>
             <input id="p-damping" type="range" min="0.40" max="2.60" step="0.05" value="1.00" />
           </div>
+        </section>
+
+        <section aria-labelledby="h-furnish">
+          <h3 id="h-furnish" class="section-title">What is in it</h3>
+          <div class="switch-list">
+            <label class="switch-btn" for="chk-f-carpet"><input id="chk-f-carpet" type="checkbox" class="sr-only" data-furnish="carpet" /><span class="switch-track" aria-hidden="true"></span>Carpet in the nave</label>
+            <label class="switch-btn" for="chk-f-tapestries"><input id="chk-f-tapestries" type="checkbox" class="sr-only" data-furnish="tapestries" /><span class="switch-track" aria-hidden="true"></span>Tapestries on the walls</label>
+            <label class="switch-btn" for="chk-f-congregation"><input id="chk-f-congregation" type="checkbox" class="sr-only" data-furnish="congregation" /><span class="switch-track" aria-hidden="true"></span>A full congregation</label>
+            <label class="switch-btn" for="chk-f-nopews"><input id="chk-f-nopews" type="checkbox" class="sr-only" data-furnish="noPews" /><span class="switch-track" aria-hidden="true"></span>Pews taken out</label>
+            <label class="switch-btn" for="chk-f-tile"><input id="chk-f-tile" type="checkbox" class="sr-only" data-furnish="vaultTile" /><span class="switch-track" aria-hidden="true"></span>Sound-absorbing tile in the vault</label>
+            <label class="switch-btn" for="chk-f-dryair"><input id="chk-f-dryair" type="checkbox" class="sr-only" data-furnish="dryAir" /><span class="switch-track" aria-hidden="true"></span>Dry winter air</label>
+          </div>
+          <p class="note">Each one is traced with the stone. Cloth and people soak up sound, the treble first, so the building rings for a shorter time and the pipes stand out more clearly; bare stone does the opposite. The congregation, the tile and the air are heard but not drawn.</p>
         </section>
 
         <section aria-labelledby="h-listening">
@@ -544,6 +558,8 @@
         <ul class="try-list">
           <li>Start a piece, then walk from the console to the altar. The direct sound of the pipes fades and the building takes over.</li>
           <li>Open Acoustics and stretch the nave to 96 metres while something is playing.</li>
+          <li>Go to the Chapel, a transept arm out of sight of the organ: the pipes reach you only round the corner and off the walls.</li>
+          <li>In Acoustics, lay carpet, hang tapestries or fill the pews, and hear the building ring for a shorter time.</li>
           <li>Open Stops, choose Tutti, hold a big chord and watch the wind pressure sag.</li>
           <li>Open Sound paths to see a single clap travel through the building in slow motion.</li>
         </ul>
@@ -564,7 +580,7 @@
           <div><dt>Scroll</dt><dd>Move forwards and back</dd></div>
           <div><dt><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd></dt><dd>Walk</dd></div>
           <div><dt><kbd>Shift</kbd> + arrows</dt><dd>Turn, look up and down</dd></div>
-          <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dt><dd>Go to the console, nave, pipes or altar</dd></div>
+          <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> <kbd>5</kbd></dt><dd>Go to the console, nave, pipes, altar or side chapel</dd></div>
           <div><dt><kbd>0</kbd></dt><dd>Hide or show the controls, for an uninterrupted view</dd></div>
           <div><dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, <kbd>Q</kbd> <kbd>E</kbd></dt><dd>Walk, sink and rise. These work away from the console while the Keyboard panel is closed; otherwise they play notes.</dd></div>
         </dl>

@@ -28,6 +28,7 @@ import { createCathedralTextureLibrary } from './textures.js';
 import { DEFAULT_CATHEDRAL_PARAMS, computeCathedralLayout } from './cathedral-layout.js';
 import { createCathedralMaterials } from './cathedral-materials.js';
 import { CathedralLightingRig, createCathedralRenderer } from './cathedral-lighting.js';
+import { buildRoomFurnishings } from './room-furnishings.js';
 import { GeoBatch, Instancer } from './architecture-kit.js';
 import { buildShell } from './architecture-shell.js';
 import { buildFloors, buildFurnishings } from './architecture-furnishings.js';
@@ -83,6 +84,9 @@ export class CathedralSceneManager {
     this._candleFlames = [];
     this._rayLines = null;
     this.layout = null;
+    // What the Acoustics panel has brought in (see room-furnishings.js)
+    this._furnish = { ...(initialParams.furnish || {}) };
+    this._roomFurnishings = null;
 
     // 5. Build the Gothic cathedral architecture, then light it
     this.rebuildArchitecture(this.params);
@@ -191,12 +195,46 @@ export class CathedralSceneManager {
       archGroup.add(mesh);
     }
 
+    // Carpet and tapestries belong to the old building's dimensions
+    if (this._roomFurnishings) {
+      this.scene.remove(this._roomFurnishings.group);
+      this._roomFurnishings.dispose();
+      this._roomFurnishings = null;
+    }
+    this._applyFurnishings();
+
     // Lighting, shadows & atmosphere (see cathedral-lighting.js)
     this.lighting.rebuild(layout);
 
     // Re-apply cutaway visual state if active during rebuild
     if (this._cutawayEnabled) {
       this._applyCutawayState(true);
+    }
+  }
+
+  /**
+   * Shows what the Acoustics panel has brought into the building: `furnish` is the same object
+   * of flags the acoustic model is given. The shadows and the light probe are taken again,
+   * since a red carpet or an empty nave changes both.
+   */
+  setFurnishings(furnish = {}) {
+    this._furnish = { ...furnish };
+    this._applyFurnishings();
+    this.lighting.refreshStaticLighting();
+  }
+
+  _applyFurnishings() {
+    const f = this._furnish;
+    if ((f.carpet || f.tapestries) && !this._roomFurnishings && this.layout) {
+      this._roomFurnishings = buildRoomFurnishings(this.layout);
+      this.scene.add(this._roomFurnishings.group);
+    }
+    if (this._roomFurnishings) {
+      this._roomFurnishings.carpet.visible = Boolean(f.carpet);
+      this._roomFurnishings.tapestries.visible = Boolean(f.tapestries);
+    }
+    for (const obj of this.architectureGroup.children) {
+      if (obj.name.startsWith('arch-inst:pew-')) obj.visible = !f.noPews;
     }
   }
 

@@ -39,7 +39,15 @@ const MAX_PIXEL_RATIO = 1.5;
 // Adaptive resolution: when the average frame time over a window stays above the slow mark,
 // the render resolution steps down (never below MIN_PIXEL_RATIO). It does not step back up,
 // and it stops adapting if a step brings no gain (frame rate capped by something else).
-const MIN_PIXEL_RATIO = 1.0;                 // never below one device pixel per CSS pixel: under that it looks blocky
+const MIN_PIXEL_RATIO = 1.0;                 // not below one device pixel per CSS pixel, except in a large window (below)
+// The cost of a frame is its pixels (measured on an Apple M4: about 5 ms plus 5 ms per million),
+// so a large window is held to a number of pixels, not to a ratio. It starts at no more than
+// MAX_RENDER_MEGAPIXELS and may step down to MIN_RENDER_MEGAPIXELS, which in a 2560 x 1440
+// window is two thirds of a pixel per CSS pixel: softer, and twice the frame rate. Windows of
+// up to about 1.6 million CSS pixels (a laptop screen, a phone) are not affected.
+const MAX_RENDER_MEGAPIXELS = 3.2;
+const MIN_RENDER_MEGAPIXELS = 1.6;
+const LOWEST_PIXEL_RATIO = 0.6;              // whatever the window
 const ADAPTIVE_WINDOW_FRAMES = 90;
 const ADAPTIVE_SLOW_MS = 19.5;               // ~51 fps
 const ADAPTIVE_STEP = 0.85;                  // resolution multiplier per step
@@ -1917,6 +1925,17 @@ export class CathedralLightingRig {
     }
   }
 
+  /**
+   * Something that casts shadows or colours the light was shown, hidden or moved without the
+   * scene's contents changing (which the check below would notice): bake the shadows again on
+   * the next frame and take a new probe after it.
+   */
+  refreshStaticLighting() {
+    const frame = this._framesSinceRebuild;
+    this._bakeFrames.push(frame + 1);
+    this._probeFrames.push(frame + 3);
+  }
+
   /** Runs the scheduled bakes and probe captures; called at the start of every rendered frame. */
   _maintainStaticLighting() {
     const frame = ++this._framesSinceRebuild;
@@ -1998,9 +2017,8 @@ export class CathedralLightingRig {
   setSize(w, h) {
     this._viewWidth = w;
     this._viewHeight = h;
-    const basePixelRatio = Math.min(MAX_PIXEL_RATIO, window.devicePixelRatio || 1);
-    const floor = Math.min(MIN_PIXEL_RATIO, basePixelRatio);
-    const pixelRatio = this._economy ? floor : Math.max(floor, basePixelRatio * this._resolutionScale);
+    const { top, floor } = this._pixelRatioRange();
+    const pixelRatio = this._economy ? floor : Math.max(floor, top * this._resolutionScale);
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(w, h, false);
 
@@ -2008,6 +2026,25 @@ export class CathedralLightingRig {
       if (this.composer._pixelRatio !== pixelRatio) this.composer.setPixelRatio(pixelRatio);
       this.composer.setSize(w, h);
     }
+  }
+
+  /**
+   * The pixel ratios the view may be drawn at, for its present size: `top` at full resolution
+   * scale, `floor` the lowest the adaptive steps and economy go.
+   */
+  _pixelRatioRange() {
+    const cssPixels = Math.max(1, (this._viewWidth || 1) * (this._viewHeight || 1));
+    const top = Math.min(
+      MAX_PIXEL_RATIO,
+      window.devicePixelRatio || 1,
+      Math.max(LOWEST_PIXEL_RATIO, Math.sqrt((MAX_RENDER_MEGAPIXELS * 1e6) / cssPixels))
+    );
+    const floor = Math.min(
+      top,
+      MIN_PIXEL_RATIO,
+      Math.max(LOWEST_PIXEL_RATIO, Math.sqrt((MIN_RENDER_MEGAPIXELS * 1e6) / cssPixels))
+    );
+    return { top, floor };
   }
 
   /**
@@ -2039,8 +2076,8 @@ export class CathedralLightingRig {
    * Called while the screen is still black at start-up, so the change is never seen.
    */
   stepResolutionDownIfSlow(averageFrameMs) {
-    const basePixelRatio = Math.min(MAX_PIXEL_RATIO, window.devicePixelRatio || 1);
-    const minScale = Math.min(1, MIN_PIXEL_RATIO / basePixelRatio);
+    const { top, floor } = this._pixelRatioRange();
+    const minScale = Math.min(1, floor / top);
     if (averageFrameMs <= ADAPTIVE_SLOW_MS || this._resolutionScale <= minScale + 1e-3) return false;
     this._scaleBeforeStep = this._resolutionScale;
     this._resolutionScale = Math.max(minScale, this._resolutionScale * ADAPTIVE_STEP);
@@ -2087,8 +2124,8 @@ export class CathedralLightingRig {
       }
     }
 
-    const basePixelRatio = Math.min(MAX_PIXEL_RATIO, window.devicePixelRatio || 1);
-    const minScale = Math.min(1, MIN_PIXEL_RATIO / basePixelRatio);
+    const { top, floor } = this._pixelRatioRange();
+    const minScale = Math.min(1, floor / top);
     if (average > ADAPTIVE_SLOW_MS && this._resolutionScale > minScale + 1e-3) {
       this._adaptPreviousAverage = average;
       this._adaptPreviousScale = this._resolutionScale;
