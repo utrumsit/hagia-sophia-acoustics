@@ -1,0 +1,216 @@
+{
+  "meta": {
+    "description": "Quantitative dry acoustic reference profiles for 9 canonical French/Gothic cathedral organ stops, compiled from Fletcher & Rossing (Physics of Musical Instruments), Angster & Miklos (Fraunhofer IBP / Acoustics Today), Verge/Fabre/Hirschberg (flue attack aeroacoustics), and French Cavaille-Coll reed formant measurements.",
+    "sampleRate": 48000,
+    "harmonicsCount": 16
+  },
+  "stops": {
+    "great_principal8": {
+      "label": "Principal 8' (Open Metal Diapason)",
+      "manual": "great",
+      "midi": 60,
+      "expectedHz": 261.6256,
+      "family": "flue_open",
+      "harmonicsDb": [
+        0.0, -3.2, -6.8, -10.5, -14.5, -18.5, -22.5, -26.0,
+        -29.5, -33.0, -36.5, -40.0, -43.5, -47.0, -50.5, -53.5
+      ],
+      "centroidHarmonicRange": [1.8, 3.6],
+      "evenToOddDbRange": [-6.5, 1.0],
+      "attack": {
+        "chiffPrecursorMinDb": 3.0,
+        "bloomHarmonic": 2,
+        "bloomLeadMsRange": [3.0, 28.0],
+        "pitchPullInCentsRange": [6.0, 24.0]
+      },
+      "livingAir": {
+        "ampModPctRange": [0.45, 3.0],
+        "timbreModPctRange": [0.6, 5.5]
+      }
+    },
+    "swell_bourdon8": {
+      "label": "Bourdon 8' (Stopped Wood Flute)",
+      "manual": "swell",
+      "midi": 60,
+      "expectedHz": 261.6256,
+      "family": "flue_stopped",
+      "harmonicsDb": [
+        0.0, -26.0, -12.0, -34.0, -23.5, -42.0, -34.0, -48.0,
+        -42.0, -52.0, -48.0, -56.0, -53.0, -60.0, -57.0, -62.0
+      ],
+      "centroidHarmonicRange": [1.05, 1.85],
+      "oddOverEvenMinDb": 15.0,
+      "attack": {
+        "chiffPrecursorMinDb": 4.0,
+        "bloomHarmonic": 3,
+        "bloomLeadMsRange": [2.0, 30.0],
+        "pitchPullInCentsRange": [5.0, 22.0]
+      },
+      "livingAir": {
+        "ampModPctRange": [0.40, 3.0],
+        "timbreModPctRange": [0.5, 5.5]
+      }
+    },
+    "great_flute8": {
+      "label": "Flute Harmonique 8' (Wide Open Copper Flute)",
+      "manual": "great",
+      "midi": 60,
+      "expectedHz": 261.6256,
+      "family": "flue_open",
+      "harmonicsDb": [
+        0.0, -9.5, -18.0, -26.5, -34.0, -41.0, -47.0, -52.0,
+        -56.0, -60.0, -63.0, -66.0, -68.0, -70.0, -72.0, -74.0
+      ],
+      "centroidHarmonicRange": [1.05, 1.95],
+      "evenToOddDbRange": [-11.0, 2.0],
+      "attack": {
+        "chiffPrecursorMinDb": 2.0,
+        "bloomHarmonic": 2,
+        "bloomLeadMsRange": [2.0, 26.0],
+        "pitchPullInCentsRange": [5.0, 22.0]
+      },
+      "livingAir": {
+        "ampModPctRange": [0.45, 3.2],
+        "timbreModPctRange": [0.5, 5.5]
+      }
+    },
+    "swell_gambe8": {
+      "label": "Viole de Gambe 8' (Narrow-Scale String)",
+      "manual": "swell",
+      "midi": 60,
+      "expectedHz": 261.6256,
+      "family": "flue_open",
+      "harmonicsDb": [
+        0.0, -1.2, -2.8, -5.0, -7.8, -10.8, -14.0, -17.2,
+        -20.5, -23.8, -27.0, -30.2, -33.5, -36.5, -39.5, -42.5
+      ],
+      "centroidHarmonicRange": [2.7, 5.8],
+      "evenToOddDbRange": [-5.0, 2.5],
+      "attack": {
+        "chiffPrecursorMinDb": 2.5,
+        "bloomHarmonic": 2,
+        "bloomLeadMsRange": [3.0, 32.0],
+        "pitchPullInCentsRange": [6.0, 26.0]
+      },
+      "livingAir": {
+        "ampModPctRange": [0.45, 3.2],
+        "timbreModPctRange": [0.7, 6.0]
+      }
+    },
+    "great_trompette8": {
+      "label": "Trompette 8' (Cavaille-Coll En Chamade Brass Reed)",
+      "manual": "great",
+      "midi": 60,
+      "expectedHz": 261.6256,
+      "family": "reed",
+      "harmonicsDb": [
+        0.0, 1.5, 2.2, 2.8, 3.0, 2.0, 1.0, 0.0,
+        -1.2, -2.5, -4.0, -5.8, -7.8, -10.0, -12.5, -15.0
+      ],
+      "formantBandHz": [1050, 3300],
+      "formantBoostMinDb": -1.5,
+      "upperHarmonicsH8to16MinDb": -16.0,
+      "centroidHarmonicRange": [4.2, 9.5],
+      "livingAir": {
+        "ampModPctRange": [0.35, 2.8],
+        "timbreModPctRange": [0.6, 5.5]
+      }
+    },
+    "swell_hautbois8": {
+      "label": "Hautbois 8' (French Narrow Conical Reed)",
+      "manual": "swell",
+      "midi": 60,
+      "expectedHz": 261.6256,
+      "family": "reed",
+      "harmonicsDb": [
+        0.0, -1.5, 1.0, 2.8, 3.2, 1.5, -1.8, -5.8,
+        -10.2, -14.5, -19.0, -23.5, -28.0, -32.0, -36.0, -40.0
+      ],
+      "formantBandHz": [900, 2250],
+      "formantBoostMinDb": -1.0,
+      "upperHarmonicsH8to16MinDb": -28.0,
+      "centroidHarmonicRange": [2.8, 6.2],
+      "livingAir": {
+        "ampModPctRange": [0.35, 2.8],
+        "timbreModPctRange": [0.5, 5.5]
+      }
+    },
+    "pedal_bombarde16": {
+      "label": "Bombarde 16' (Thunderous Pedal Brass Reed)",
+      "manual": "pedal",
+      "midi": 48,
+      "expectedHz": 65.4064,
+      "family": "reed",
+      "harmonicsDb": [
+        0.0, 1.5, 2.5, 3.0, 3.5, 3.0, 2.5, 2.0,
+        1.2, 0.2, -1.0, -2.2, -3.5, -5.0, -6.5, -8.0
+      ],
+      "formantBandHz": [250, 1350],
+      "formantBoostMinDb": 0.0,
+      "upperHarmonicsH8to16MinDb": -12.0,
+      "centroidHarmonicRange": [4.5, 11.5],
+      "livingAir": {
+        "ampModPctRange": [0.35, 3.0],
+        "timbreModPctRange": [0.6, 6.0]
+      }
+    },
+    "pedal_soubasse32": {
+      "label": "Soubasse 32' (Stopped Wood Sub-Bass)",
+      "manual": "pedal",
+      "midi": 48,
+      "expectedHz": 32.7032,
+      "family": "flue_stopped",
+      "harmonicsDb": [
+        0.0, -24.0, -10.5, -32.0, -21.0, -39.0, -31.0, -45.0,
+        -39.0, -50.0, -45.0, -54.0, -50.0, -58.0, -54.0, -60.0
+      ],
+      "centroidHarmonicRange": [1.05, 2.1],
+      "oddOverEvenMinDb": 13.0,
+      "attack": {
+        "chiffPrecursorMinDb": 2.0,
+        "bloomHarmonic": 3,
+        "bloomLeadMsRange": [3.0, 45.0],
+        "pitchPullInCentsRange": [4.0, 24.0]
+      },
+      "livingAir": {
+        "ampModPctRange": [0.35, 3.2],
+        "timbreModPctRange": [0.5, 6.0]
+      }
+    },
+    "great_prestant4": {
+      "label": "Prestant 4' (Octave Principal Chorus)",
+      "manual": "great",
+      "midi": 60,
+      "expectedHz": 523.2511,
+      "family": "flue_open",
+      "harmonicsDb": [
+        0.0, -3.5, -7.5, -12.0, -16.5, -21.5, -26.0, -30.5,
+        -35.0, -39.5, -44.0, -48.0, -52.0, -55.0, -58.0, -61.0
+      ],
+      "centroidHarmonicRange": [1.6, 3.4],
+      "evenToOddDbRange": [-7.0, 1.0],
+      "attack": {
+        "chiffPrecursorMinDb": 3.0,
+        "bloomHarmonic": 2,
+        "bloomLeadMsRange": [2.0, 24.0],
+        "pitchPullInCentsRange": [6.0, 24.0]
+      },
+      "livingAir": {
+        "ampModPctRange": [0.45, 3.0],
+        "timbreModPctRange": [0.6, 5.5]
+      }
+    }
+  },
+  "pitchSweep": [
+    { "stopId": "pedal_soubasse32", "manual": "pedal", "midi": 36, "expectedHz": 16.3516 },
+    { "stopId": "pedal_soubasse32", "manual": "pedal", "midi": 48, "expectedHz": 32.7032 },
+    { "stopId": "great_principal8", "manual": "great", "midi": 36, "expectedHz": 65.4064 },
+    { "stopId": "great_principal8", "manual": "great", "midi": 48, "expectedHz": 130.8128 },
+    { "stopId": "great_principal8", "manual": "great", "midi": 60, "expectedHz": 261.6256 },
+    { "stopId": "great_principal8", "manual": "great", "midi": 72, "expectedHz": 523.2511 },
+    { "stopId": "great_prestant4", "manual": "great", "midi": 84, "expectedHz": 2093.0045 },
+    { "stopId": "great_doublette2", "manual": "great", "midi": 84, "expectedHz": 4186.0090 },
+    { "stopId": "great_trompette8", "manual": "great", "midi": 48, "expectedHz": 130.8128 },
+    { "stopId": "great_trompette8", "manual": "great", "midi": 60, "expectedHz": 261.6256 }
+  ]
+}

@@ -1,0 +1,829 @@
+/**
+ * Cathedral Organ 3D Spatial Audio Engine (6-Channel HRTF Direct + 5-Zone Head-Tracked FOA Reverb)
+ *
+ * Consumes the 6-channel Real-Time Physical Modeling Pipe Organ AudioWorklet:
+ *   ch 0..4: 5 physical organ pipe spatial zones (pedal_left, great_left, swell_center, great_right, pedal_right)
+ *   ch 5:    console_action (synthesized wooden tracker key-clicks & stop-knob mechanical clunks)
+ *
+ * Direct Sound Path:
+ *   - 5 HRTF PannerNodes placed at the exact 3D pipe-rank coordinates in the West Gallery
+ *   - 1 HRTF PannerNode placed at the 3D organ console (0, 8.6, 4.9) for realistic proximity mechanical action
+ *
+ * Reverb Path:
+ *   - Dual A/B click-free crossfade banks, each convolving all 5 mono pipe zones into a shared
+ *     4-channel First-Order Ambisonics (FOA: W, X, Y, Z) soundfield using two 2-channel ConvolverNodes
+ *     per zone (convWX=[W,X], convYZ=[Y,Z] — 100% Web Audio spec compliant across Safari, Chrome & Firefox).
+ *   - Zero-latency 360° real-time 3D Head-Tracked FOA-to-Stereo Decoder driven every frame by
+ *     setListenerPose(pos, forward, up).
+ */
+
+import { getZonePositions } from './pipe-layout.js';
+import { FOA_W_GAIN, FOA_DIR_GAIN, FOA_EAR_AZIMUTH_RAD } from './raycaster.js';
+
+const NUM_ZONES = 5;
+// How far behind its nominal time a score event sounds (see scoreEventTime). Long enough to
+// cover a slow frame or a garbage collection on the page; short enough that the keys on the
+// console still move with the sound.
+const SCORE_EVENT_DELAY_SEC = 0.12;
+
+/**
+ * Output mastering. The organ is mixed at a level where full organ in this building reaches
+ * up to +10.8 dBFS, so the master bus is turned down by a fixed amount until the loudest
+ * passage of the built-in repertoire just fits, and nothing else touches the dynamics.
+ *
+ * OUTPUT_TRIM_DB was calibrated with tools/audio-harness (real engine, default building,
+ * reverb mix 0.62, volume slider 0.88): the loudest peak found, the ending of Widor's Toccata
+ * heard from the console, then lands at -1 dBFS at the speaker. The same passage peaks up to
+ * 2.5 dB lower from one performance to the next, because the pipes' noise and phases differ.
+ * The trim multiplies into the master gain, so the volume slider keeps its meaning and
+ * everything upstream is untouched.
+ *
+ * OUTPUT_LIMITER is the safety net behind it. Below its threshold a DynamicsCompressorNode
+ * only applies its fixed make-up gain (+0.85 dB with these values, already counted in the
+ * trim), so at the calibrated level the signal passes unchanged. Above it (slider past the
+ * default, a livelier building, a very large chord) it holds the output at about full
+ * scale. The release is the slowest the node offers, so that a reverberation tail is not
+ * turned back up faster than it dies away. Changing threshold, knee or ratio changes the
+ * make-up gain, and the trim must then be measured again.
+ */
+export const OUTPUT_TRIM_DB = -12.6;
+export const OUTPUT_TRIM = Math.pow(10, OUTPUT_TRIM_DB / 20);
+export const OUTPUT_LIMITER = { thresholdDb: -1.5, kneeDb: 0, ratio: 20, attackSec: 0.001, releaseSec: 1.0 };
+
+const SIN_EAR = Math.sin(FOA_EAR_AZIMUTH_RAD);
+const COS_EAR = Math.cos(FOA_EAR_AZIMUTH_RAD);
+
+function readVec3(v, fallback) {
+  if (!v) return fallback;
+  if (Array.isArray(v) || ArrayBuffer.isView(v)) {
+    const x = Number(v[0]), y = Number(v[1]), z = Number(v[2]);
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) return [x, y, z];
+    return fallback;
+  }
+  const x = Number(v.x), y = Number(v.y), z = Number(v.z);
+  if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) return [x, y, z];
+  return fallback;
+}
+
+function normalizeVec3(v, fallback) {
+  const len = Math.hypot(v[0], v[1], v[2]);
+  if (!Number.isFinite(len) || len < 1e-6) return fallback;
+  return [v[0] / len, v[1] / len, v[2] / len];
+}
+
+/**
+ * Linear-interpolation resampler for an impulse response traced at another sample rate than
+ * the AudioContext runs at. Tap amplitudes are kept as traced: that is closest in level to
+ * the trace at the context rate that normally replaces this one a moment later.
+ */
+function resampleImpulseResponse(src, srcRate, dstRate) {
+  const n = Math.max(1, Math.round((src.length * dstRate) / srcRate));
+  const out = new Float32Array(n);
+  const step = srcRate / dstRate;
+  const last = src.length - 1;
+  for (let i = 0; i < n; i++) {
+    const pos = i * step;
+    const i0 = Math.min(last, Math.floor(pos));
+    const i1 = Math.min(last, i0 + 1);
+    out[i] = src[i0] + (src[i1] - src[i0]) * (pos - i0);
+  }
+  return out;
+}
+
+export class OrganAudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.organNode = null;
+    this.splitter = null;
+
+    // 5 direct pipe-zone HRTF panners + 1 console mechanical action HRTF panner
+    this.zonePanners = [];
+    this.consolePanner = null;
+    this.consoleGain = null;
+
+    this.dryGain = null;
+    this.wetGain = null;
+    this.masterGain = null;
+    this.compressor = null;
+
+    // Shared 4-channel First-Order Ambisonics (FOA) summing bus
+    this.busW = null;
+    this.busX = null;
+    this.busY = null;
+    this.busZ = null;
+
+    // Real-time 3D head-tracked FOA-to-stereo decoder matrix GainNodes
+    this.decoder = null;
+
+    // Dual A/B 5-zone FOA convolution banks for glitch-free live IR crossfading
+    this.banks = [];
+    this.activeBank = 0;
+
+    this.zones = getZonePositions();
+    this.consolePos = [0, 8.6, 4.9];
+
+    // Default Nave Listener pose facing West toward the organ (-Z)
+    this.listenerPose = {
+      pos: [0, 1.75, 28.0],
+      forward: [0, 0, -1],
+      up: [0, 1, 0],
+    };
+
+    this.ready = false;
+    this.initializing = null;
+    this._fadeCleanupTimer = null;
+    this._irLoadSeq = 0;
+    this._silent2Ch = null;
+    this._lastAppliedPoseKey = '';
+    this._lastPoseUpdateMs = 0;
+    this.reverbIn = null;
+
+    this.wetMix = 0.62;
+    this.masterVolume = 0.85;
+    this.scheduleAt = null;       // context time stamped on worklet messages while set (score playback)
+    this.workletHealth = null;    // latest counters from the worklet (see health())
+    this.pendingIR = null;
+    this.onTelemetry = null;
+    this.onStateChange = null;
+  }
+
+  /**
+   * Synchronously creates/resumes AudioContext inside a user gesture call stack
+   * (critical for macOS Safari / WebKit where user activation expires across any `await`!).
+   */
+  unlockSync() {
+    // On iPhone and iPad the ring/silent switch mutes Web Audio unless the page says it is
+    // playing media. (Safari 16.4 and later; harmless elsewhere.)
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    } catch {
+      // not supported
+    }
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      // 'balanced' is 480 frames in Chrome on a Mac. Whether a larger buffer rides out a busy
+      // machine better is not settled: measured on 2026-12-07 with several contexts running the
+      // synth side by side under a saturated CPU, 480, 1024, 2944 and 8192 frames all played
+      // without a dropout (.playwright-mcp/audio-probe/buffer-ab.js). Two single runs of the
+      // whole app had hundreds of dropouts, one at 1536 frames and one at 480, so those were
+      // the machine and not the buffer.
+      this.ctx = new AudioCtx({ latencyHint: 'balanced' });
+      this.ctx.onstatechange = () => {
+        if (this.onStateChange) this.onStateChange(this.ctx.state);
+      };
+    }
+    // Not just 'suspended': iOS reports 'interrupted' after a call, a lock or a trip to another app.
+    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
+      this.ctx.resume().catch(() => {});
+    }
+    // Classic Safari/WebKit silent 1-sample kick inside synchronous user gesture
+    try {
+      const buf = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(this.ctx.destination);
+      src.start(0);
+    } catch {
+      // ignore if already running
+    }
+  }
+
+  async init() {
+    // Always unlock synchronously BEFORE any await so Safari keeps the user gesture!
+    this.unlockSync();
+
+    if (this.ready) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        await this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    if (this.initializing) return this.initializing;
+
+    this.initializing = (async () => {
+      try {
+        if (!this.ctx) this.unlockSync();
+
+        // Cache-bust worklet URL so browsers always load the latest anti-click worklet
+        await this.ctx.audioWorklet.addModule('./src/organ-worklet.js?v=7');
+        this.organNode = new AudioWorkletNode(this.ctx, 'cathedral-organ-processor', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [6],
+        });
+
+        this.organNode.onprocessorerror = (err) => {
+          console.error('[OrganAudioEngine] AudioWorklet processor error:', err);
+        };
+
+        this.organNode.port.onmessage = (e) => {
+          if (e.data && e.data.type === 'telemetry') {
+            if (e.data.health) this.workletHealth = e.data.health;
+            if (this.onTelemetry) this.onTelemetry(e.data);
+          }
+        };
+
+        // Master mix, fixed output trim and safety limiter (see OUTPUT_TRIM_DB, OUTPUT_LIMITER)
+        this.dryGain = this.ctx.createGain();
+        this.wetGain = this.ctx.createGain();
+        this.consoleGain = this.ctx.createGain();
+        // Keep mechanical console action ultra-subtle so key/stop clicks never sound like audio pops
+        this.consoleGain.gain.value = 0.08;
+        this.masterGain = this.ctx.createGain();
+
+        this.compressor = this.ctx.createDynamicsCompressor();
+        this.compressor.threshold.value = OUTPUT_LIMITER.thresholdDb;
+        this.compressor.knee.value = OUTPUT_LIMITER.kneeDb;
+        this.compressor.ratio.value = OUTPUT_LIMITER.ratio;
+        this.compressor.attack.value = OUTPUT_LIMITER.attackSec;
+        // The node starts with its gain closed and opens at the release rate: with the slow
+        // release, anything played in its first second would fade in. Let it open fast first.
+        this.compressor.release.value = 0.02;
+        this.compressor.release.setValueAtTime(OUTPUT_LIMITER.releaseSec, this.ctx.currentTime + 0.2);
+
+        // Split 6-channel worklet output into 6 independent mono channels
+        this.splitter = this.ctx.createChannelSplitter(6);
+        this.organNode.connect(this.splitter);
+
+        // --- 1. Direct 3D Spatial Sound: 5 Pipe Zone 3D Panners ---
+        // Equal-power 3D panning avoids 10 extra HRTF convolvers on the audio thread
+        // (eliminating dropouts during heavy Tutti stop pulls!) while preserving exact
+        // 3D pipe-rank azimuth & inverse-distance panning alongside 5-zone head-tracked FOA reverb!
+        this.zonePanners = [];
+        for (let z = 0; z < NUM_ZONES; z++) {
+          const panner = this.ctx.createPanner();
+          panner.panningModel = 'equalpower';
+          panner.distanceModel = 'inverse';
+          panner.refDistance = 6.0;
+          panner.maxDistance = 120.0;
+          panner.rolloffFactor = 0.75;
+          panner.coneInnerAngle = 360;
+          panner.coneOuterAngle = 360;
+          panner.coneOuterGain = 1;
+
+          this._setPannerPosition(panner, this.zones[z].pos);
+          this.splitter.connect(panner, z);
+          panner.connect(this.dryGain);
+          this.zonePanners.push(panner);
+        }
+
+        // --- 2. Console Mechanical Action (Channel 5): Close-Proximity Panner ---
+        this.consolePanner = this.ctx.createPanner();
+        this.consolePanner.panningModel = 'equalpower';
+        this.consolePanner.distanceModel = 'inverse';
+        this.consolePanner.refDistance = 1.2;
+        this.consolePanner.maxDistance = 40.0;
+        this.consolePanner.rolloffFactor = 1.5;
+        this._setPannerPosition(this.consolePanner, this.consolePos);
+
+        this.splitter.connect(this.consolePanner, 5);
+        this.consolePanner.connect(this.consoleGain);
+        this.consoleGain.connect(this.masterGain);
+
+        // --- 3. Shared 4-Channel First-Order Ambisonics (FOA: W, X, Y, Z) Bus ---
+        const makeMonoBus = () => {
+          const g = this.ctx.createGain();
+          g.channelCount = 1;
+          g.channelCountMode = 'explicit';
+          g.channelInterpretation = 'discrete';
+          return g;
+        };
+        this.busW = makeMonoBus();
+        this.busX = makeMonoBus();
+        this.busY = makeMonoBus();
+        this.busZ = makeMonoBus();
+
+        // --- 4. Dual A/B Ultra-Lean FOA Convolution Banks (ONLY 2 ConvolverNodes per bank!) ---
+        // Direct sound uses all 5 independent 3D PannerNodes above (exact 3D pipe coordinates!).
+        // Wet raycasted 3D FOA cathedral reverb sums all 5 zones into 1 shared FOA convolver pair
+        // (convWX=[W,X], convYZ=[Y,Z] = 10x lighter than 20 convolvers -> ZERO clicks/freezes!).
+        this.reverbIn = makeMonoBus();
+        for (let z = 0; z < NUM_ZONES; z++) {
+          this.splitter.connect(this.reverbIn, z);
+        }
+
+        const silent2Ch = this.ctx.createBuffer(2, 2, this.ctx.sampleRate);
+        this._silent2Ch = silent2Ch;
+        this.banks = [];
+        for (let b = 0; b < 2; b++) {
+          const initGain = b === 0 ? 1.0 : 0.0;
+
+          const bankWX = this.ctx.createGain();
+          bankWX.channelCount = 2;
+          bankWX.channelCountMode = 'explicit';
+          bankWX.channelInterpretation = 'discrete';
+          bankWX.gain.value = initGain;
+
+          const bankYZ = this.ctx.createGain();
+          bankYZ.channelCount = 2;
+          bankYZ.channelCountMode = 'explicit';
+          bankYZ.channelInterpretation = 'discrete';
+          bankYZ.gain.value = initGain;
+
+          const splitWX = this.ctx.createChannelSplitter(2);
+          const splitYZ = this.ctx.createChannelSplitter(2);
+          bankWX.connect(splitWX);
+          bankYZ.connect(splitYZ);
+          splitWX.connect(this.busW, 0);
+          splitWX.connect(this.busX, 1);
+          splitYZ.connect(this.busY, 0);
+          splitYZ.connect(this.busZ, 1);
+
+          const convWX = this.ctx.createConvolver();
+          convWX.normalize = false;
+          convWX.buffer = silent2Ch;
+          this.reverbIn.connect(convWX);
+          convWX.connect(bankWX);
+
+          const convYZ = this.ctx.createConvolver();
+          convYZ.normalize = false;
+          convYZ.buffer = silent2Ch;
+          this.reverbIn.connect(convYZ);
+          convYZ.connect(bankYZ);
+
+          this.banks.push({
+            convolvers: [convWX, convYZ],
+            bankWX,
+            bankYZ,
+            splitWX,
+            splitYZ,
+          });
+        }
+
+        // --- 5. Zero-Latency Real-Time 3D Head-Tracked FOA-to-Stereo Decoder ---
+        const decoderMerger = this.ctx.createChannelMerger(2);
+        const makeMatrixGain = (initial = 0) => {
+          const g = this.ctx.createGain();
+          g.gain.value = initial;
+          return g;
+        };
+
+        const gWL = makeMatrixGain(FOA_W_GAIN);
+        const gWR = makeMatrixGain(FOA_W_GAIN);
+        const gXL = makeMatrixGain(0);
+        const gYL = makeMatrixGain(0);
+        const gZL = makeMatrixGain(0);
+        const gXR = makeMatrixGain(0);
+        const gYR = makeMatrixGain(0);
+        const gZR = makeMatrixGain(0);
+
+        this.busW.connect(gWL); gWL.connect(decoderMerger, 0, 0);
+        this.busW.connect(gWR); gWR.connect(decoderMerger, 0, 1);
+        this.busX.connect(gXL); gXL.connect(decoderMerger, 0, 0);
+        this.busX.connect(gXR); gXR.connect(decoderMerger, 0, 1);
+        this.busY.connect(gYL); gYL.connect(decoderMerger, 0, 0);
+        this.busY.connect(gYR); gYR.connect(decoderMerger, 0, 1);
+        this.busZ.connect(gZL); gZL.connect(decoderMerger, 0, 0);
+        this.busZ.connect(gZR); gZR.connect(decoderMerger, 0, 1);
+
+        decoderMerger.connect(this.wetGain);
+        this.decoder = { decoderMerger, gWL, gWR, gXL, gYL, gZL, gXR, gYR, gZR };
+
+        // Master bus routing
+        this.dryGain.connect(this.masterGain);
+        this.wetGain.connect(this.masterGain);
+        this.masterGain.connect(this.compressor);
+        this.compressor.connect(this.ctx.destination);
+
+        this._applyMix();
+        this.masterGain.gain.value = this.masterVolume * OUTPUT_TRIM;
+
+        this.ready = true;
+        this._applyListenerPose(true);
+
+        if (this.pendingIR) {
+          const ir = this.pendingIR;
+          this.pendingIR = null;
+          // The instrument is usable without reverb: a failing impulse response must not
+          // reject init(), or the caller never pushes the registration or starts playback.
+          try {
+            this.loadRaycastIR(ir);
+          } catch (irErr) {
+            console.warn('[OrganAudioEngine] Could not load the pending impulse response:', irErr);
+          }
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+        if (this.onStateChange) this.onStateChange(this.ctx.state);
+      } catch (err) {
+        console.error('[OrganAudioEngine] Failed to initialize audio:', err);
+        this.initializing = null;
+        throw err;
+      }
+    })();
+
+    return this.initializing;
+  }
+
+  _setPannerPosition(panner, pos) {
+    if (!panner || !pos) return;
+    const [x, y, z] = pos;
+    if (panner.positionX && this.ctx) {
+      const now = this.ctx.currentTime;
+      panner.positionX.setValueAtTime(x, now);
+      panner.positionY.setValueAtTime(y, now);
+      panner.positionZ.setValueAtTime(z, now);
+    } else if (typeof panner.setPosition === 'function') {
+      panner.setPosition(x, y, z);
+    }
+  }
+
+  /**
+   * Synchronize the 5 pipe-zone HRTF PannerNodes and console PannerNode with architectural coordinates.
+   */
+  updateZonePositions(zones, consolePos = null) {
+    if (Array.isArray(zones) && zones.length === NUM_ZONES) {
+      this.zones = zones;
+      if (this.ready && this.zonePanners.length === NUM_ZONES) {
+        for (let z = 0; z < NUM_ZONES; z++) {
+          this._setPannerPosition(this.zonePanners[z], zones[z].pos);
+        }
+      }
+    }
+    if (consolePos) {
+      this.consolePos = readVec3(consolePos, this.consolePos);
+      if (this.ready && this.consolePanner) {
+        this._setPannerPosition(this.consolePanner, this.consolePos);
+      }
+    }
+  }
+
+  /**
+   * Update real-time 3D listener position & head orientation (called every frame from camera).
+   * Smoothly rotates BOTH the 5 HRTF direct panners (via AudioListener) AND the raycasted
+   * 4-channel FOA reverb soundfield (via zero-latency GainNode rotation matrix).
+   *
+   * @param {Array<number>|{x,y,z}} pos     World-space ear position in meters
+   * @param {Array<number>|{x,y,z}} forward World-space unit look direction
+   * @param {Array<number>|{x,y,z}} up      World-space unit up direction
+   */
+  setListenerPose(pos, forward, up = [0, 1, 0]) {
+    this.listenerPose.pos = readVec3(pos, this.listenerPose.pos);
+    this.listenerPose.forward = normalizeVec3(readVec3(forward, this.listenerPose.forward), [0, 0, -1]);
+    this.listenerPose.up = normalizeVec3(readVec3(up, this.listenerPose.up), [0, 1, 0]);
+    if (this.ready && this.ctx) {
+      this._applyListenerPose(false);
+    }
+  }
+
+  /**
+   * Convenience wrapper for yaw/pitch Euler head orientation (yawRad=0 -> +Z East, PI -> -Z West).
+   */
+  setListenerOrientation(yawRad, pitchRad = 0, pos = null) {
+    const cosP = Math.cos(pitchRad);
+    const fx = Math.sin(yawRad) * cosP;
+    const fy = Math.sin(pitchRad);
+    const fz = Math.cos(yawRad) * cosP;
+    const targetPos = pos ? readVec3(pos, this.listenerPose.pos) : this.listenerPose.pos;
+    this.setListenerPose(targetPos, [fx, fy, fz], [0, 1, 0]);
+  }
+
+  _applyListenerPose(immediate = false) {
+    const { pos, forward, up } = this.listenerPose;
+    const [px, py, pz] = pos;
+    const [fx, fy, fz] = forward;
+    const [ux, uy, uz] = up;
+
+    // Dirty-check & throttle (~30 Hz) so smooth camera glides never pile up AudioParam queues!
+    const poseKey = `${px.toFixed(2)},${py.toFixed(2)},${pz.toFixed(2)}|${fx.toFixed(3)},${fy.toFixed(3)},${fz.toFixed(3)}|${ux.toFixed(3)},${uy.toFixed(3)},${uz.toFixed(3)}`;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!immediate && (poseKey === this._lastAppliedPoseKey || nowMs - this._lastPoseUpdateMs < 32)) return;
+    this._lastAppliedPoseKey = poseKey;
+    this._lastPoseUpdateMs = nowMs;
+
+    const now = this.ctx.currentTime;
+    const tau = 0.028;
+
+    // NEVER call cancelScheduledValues() before setTargetAtTime() — that snaps the AudioParam
+    // back to its last setValueAtTime value for 1 sample, causing loud clicks/pops while moving!
+    const setSmooth = (param, val) => {
+      if (immediate) {
+        if (typeof param.cancelAndHoldAtTime === 'function') {
+          try { param.cancelAndHoldAtTime(now); } catch {}
+        }
+        param.setValueAtTime(val, now);
+      } else {
+        param.setTargetAtTime(val, now, tau);
+      }
+    };
+
+    // 1. Update Web Audio API AudioListener (drives all 6 3D PannerNodes)
+    const listener = this.ctx.listener;
+    if (listener.positionX && listener.forwardX && listener.upX) {
+      setSmooth(listener.positionX, px);
+      setSmooth(listener.positionY, py);
+      setSmooth(listener.positionZ, pz);
+      setSmooth(listener.forwardX, fx);
+      setSmooth(listener.forwardY, fy);
+      setSmooth(listener.forwardZ, fz);
+      setSmooth(listener.upX, ux);
+      setSmooth(listener.upY, uy);
+      setSmooth(listener.upZ, uz);
+    } else {
+      if (typeof listener.setPosition === 'function') {
+        listener.setPosition(px, py, pz);
+      }
+      if (typeof listener.setOrientation === 'function') {
+        listener.setOrientation(fx, fy, fz, ux, uy, uz);
+      }
+    }
+
+    // 2. Update Real-Time 3D FOA Head-Rotation Matrix
+    // Right-handed basis: right = normalize(forward x up)
+    let rx = fy * uz - fz * uy;
+    let ry = fz * ux - fx * uz;
+    let rz = fx * uy - fy * ux;
+    const rLen = Math.hypot(rx, ry, rz);
+    if (rLen > 1e-5) {
+      rx /= rLen; ry /= rLen; rz /= rLen;
+    } else {
+      // Looking straight up/down fallback
+      rx = 1; ry = 0; rz = 0;
+    }
+
+    // Virtual stereo ear unit directions (±70° from forward):
+    //   dirL = -SIN_EAR * right + COS_EAR * forward
+    //   dirR = +SIN_EAR * right + COS_EAR * forward
+    const dirLx = -SIN_EAR * rx + COS_EAR * fx;
+    const dirLy = -SIN_EAR * ry + COS_EAR * fy;
+    const dirLz = -SIN_EAR * rz + COS_EAR * fz;
+
+    const dirRx = SIN_EAR * rx + COS_EAR * fx;
+    const dirRy = SIN_EAR * ry + COS_EAR * fy;
+    const dirRz = SIN_EAR * rz + COS_EAR * fz;
+
+    // World-space FOA channel mapping: X = world +Z, Y = world +X, Z = world +Y
+    const vXL = FOA_DIR_GAIN * dirLz;
+    const vYL = FOA_DIR_GAIN * dirLx;
+    const vZL = FOA_DIR_GAIN * dirLy;
+
+    const vXR = FOA_DIR_GAIN * dirRz;
+    const vYR = FOA_DIR_GAIN * dirRx;
+    const vZR = FOA_DIR_GAIN * dirRy;
+
+    const d = this.decoder;
+    if (d) {
+      setSmooth(d.gXL.gain, vXL);
+      setSmooth(d.gYL.gain, vYL);
+      setSmooth(d.gZL.gain, vZL);
+      setSmooth(d.gXR.gain, vXR);
+      setSmooth(d.gYR.gain, vYR);
+      setSmooth(d.gZR.gain, vZR);
+    }
+  }
+
+  getSampleRate() {
+    return this.ctx ? this.ctx.sampleRate : 48000;
+  }
+
+  _applyMix() {
+    if (!this.ctx || !this.dryGain || !this.wetGain) return;
+    const now = this.ctx.currentTime;
+    const dry = Math.cos(this.wetMix * Math.PI * 0.5) * 1.15 + (1 - this.wetMix) * 0.12;
+    const wet = Math.sin(this.wetMix * Math.PI * 0.5) * 0.92;
+    this.dryGain.gain.setTargetAtTime(dry, now, 0.03);
+    this.wetGain.gain.setTargetAtTime(wet, now, 0.03);
+  }
+
+  setWetMix(val) {
+    this.wetMix = Math.max(0, Math.min(1, Number(val)));
+    this._applyMix();
+  }
+
+  setMasterVolume(val) {
+    this.masterVolume = Math.max(0, Math.min(1.5, Number(val)));
+    if (this.masterGain && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.setTargetAtTime(this.masterVolume * OUTPUT_TRIM, now, 0.025);
+    }
+  }
+
+  /**
+   * Load freshly raycasted 5-Zone First-Order Ambisonics IRs into the ultra-lean 2-Convolver
+   * inactive bank (1 convolver per frame -> zero CoreAudio spikes!), then crossfade smoothly!
+   */
+  loadRaycastIR(raycastResult) {
+    if (!raycastResult) return;
+
+    if (raycastResult.zones || raycastResult.consolePos) {
+      this.updateZonePositions(raycastResult.zones, raycastResult.consolePos);
+    }
+
+    if (!this.ready || !this.ctx) {
+      this.pendingIR = raycastResult;
+      return;
+    }
+
+    const { zoneFoaIRs, irSamples, sampleRate } = raycastResult;
+    if (!Array.isArray(zoneFoaIRs) || zoneFoaIRs.length !== NUM_ZONES) {
+      return;
+    }
+
+    // Energy-preserving blend across all 5 raycasted organ zones into 1 unified FOA IR pair
+    // (1 / sqrt(5) ≈ 0.4472 preserves exact 0 dB unity steady-state stereo power!)
+    const invSqrt5 = 1.0 / Math.sqrt(NUM_ZONES);
+    const blendAll = (chIdx) => {
+      const z0 = zoneFoaIRs[0][chIdx];
+      const z1 = zoneFoaIRs[1][chIdx];
+      const z2 = zoneFoaIRs[2][chIdx];
+      const z3 = zoneFoaIRs[3][chIdx];
+      const z4 = zoneFoaIRs[4][chIdx];
+      const out = new Float32Array(irSamples);
+      for (let i = 0; i < irSamples; i++) {
+        out[i] = (z0[i] + z1[i] + z2[i] + z3[i] + z4[i]) * invSqrt5;
+      }
+      return out;
+    };
+
+    // A ConvolverNode only accepts a buffer at the context's own rate (NotSupportedError
+    // otherwise). The first trace runs before the AudioContext exists and assumes 48 kHz, so
+    // on an output device running at another rate (44.1 kHz, 96 kHz) it has to be converted.
+    const ctxRate = this.ctx.sampleRate;
+    const irRate = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : ctxRate;
+    const atCtxRate = (chIdx) => {
+      const blended = blendAll(chIdx);
+      return irRate === ctxRate ? blended : resampleImpulseResponse(blended, irRate, ctxRate);
+    };
+    const irChannels = [atCtxRate(0), atCtxRate(1), atCtxRate(2), atCtxRate(3)];
+    const bufSamples = irChannels[0].length;
+
+    const bufWX = this.ctx.createBuffer(2, bufSamples, ctxRate);
+    bufWX.copyToChannel(irChannels[0], 0);
+    bufWX.copyToChannel(irChannels[1], 1);
+
+    const bufYZ = this.ctx.createBuffer(2, bufSamples, ctxRate);
+    bufYZ.copyToChannel(irChannels[2], 0);
+    bufYZ.copyToChannel(irChannels[3], 1);
+
+    const buffers = [bufWX, bufYZ];
+    const seq = ++this._irLoadSeq;
+    // This load refills the inactive bank. If the previous crossfade's cleanup is still
+    // pending it would overwrite the buffers assigned below with silence, and the reverb
+    // (most of the level at the default mix) would be gone until the next trace.
+    clearTimeout(this._fadeCleanupTimer);
+    const nextBankIdx = 1 - this.activeBank;
+    const curBank = this.banks[this.activeBank];
+    const nextBank = this.banks[nextBankIdx];
+
+    // Ensure inactive bank is muted before staggered buffer writes
+    const t0 = this.ctx.currentTime;
+    nextBank.bankWX.gain.cancelScheduledValues(t0);
+    nextBank.bankYZ.gain.cancelScheduledValues(t0);
+    nextBank.bankWX.gain.setValueAtTime(0.0, t0);
+    nextBank.bankYZ.gain.setValueAtTime(0.0, t0);
+
+    // Stagger assigning 1 ConvolverNode buffer per animation frame (~16ms apart)
+    // so CoreAudio NEVER stalls rebuilding 4+ long FFT partition tables at once!
+    const scheduleStep = (fn) => {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fn);
+      else setTimeout(fn, 16);
+    };
+
+    const assignStep = (idx) => {
+      if (seq !== this._irLoadSeq || !this.ctx) return; // Superseded by newer position
+      if (idx < buffers.length) {
+        nextBank.convolvers[idx].buffer = buffers[idx];
+        scheduleStep(() => assignStep(idx + 1));
+        return;
+      }
+
+      // All 4 buffers ready in inactive bank -> smooth click-free 280 ms crossfade!
+      const now = this.ctx.currentTime;
+      const fadeSec = 0.28;
+
+      const fadePair = (gainParam, target) => {
+        gainParam.cancelScheduledValues(now);
+        gainParam.setValueAtTime(gainParam.value, now);
+        gainParam.linearRampToValueAtTime(target, now + fadeSec);
+      };
+
+      fadePair(curBank.bankWX.gain, 0.0);
+      fadePair(curBank.bankYZ.gain, 0.0);
+      fadePair(nextBank.bankWX.gain, 1.0);
+      fadePair(nextBank.bankYZ.gain, 1.0);
+
+      this.activeBank = nextBankIdx;
+
+      // Clear old bank buffers after fade finishes (also staggered 1 per frame!)
+      clearTimeout(this._fadeCleanupTimer);
+      const silent2Ch = this._silent2Ch;
+      if (silent2Ch) {
+        this._fadeCleanupTimer = setTimeout(() => {
+          if (!curBank || !curBank.convolvers) return;
+          if (seq !== this._irLoadSeq || this.banks[this.activeBank] === curBank) return;
+          const clearIdx = (ci) => {
+            // A newer load is filling this bank: leave it alone.
+            if (seq !== this._irLoadSeq) return;
+            if (this.banks[this.activeBank] === curBank || ci >= curBank.convolvers.length) return;
+            curBank.convolvers[ci].buffer = silent2Ch;
+            scheduleStep(() => clearIdx(ci + 1));
+          };
+          clearIdx(0);
+        }, Math.round((fadeSec + 0.12) * 1000));
+      }
+    };
+
+    assignStep(0);
+  }
+
+  postWorklet(msg) {
+    if (this.organNode) {
+      // While a score event is being dispatched, everything it posts carries that event's time.
+      if (this.scheduleAt !== null && this.scheduleAt !== undefined) msg.at = this.scheduleAt;
+      this.organNode.port.postMessage(msg);
+    }
+  }
+
+  /**
+   * When a score event due at `performanceMs` (on the performance.now() clock) should sound, in
+   * AudioContext seconds. It is SCORE_EVENT_DELAY_SEC later than its nominal moment: the page
+   * posts the event when its timer fires, the worklet holds it until this time, and any timer
+   * that fires up to that much late (a long frame, garbage collection, a busy machine) costs
+   * nothing. Without this, every stall on the main thread was heard as a stumble in fast music.
+   *
+   * The two clocks are tied together by watching currentTime, which the main thread only sees
+   * move in steps of one audio callback: it is never ahead of the truth, so the largest
+   * difference seen is the right one. It is let slip by 1 ms for each second that passes, so
+   * that it follows clock drift, and thrown away after a jump (the context was suspended).
+   *
+   * Times never go backwards from one call to the next. Events are asked for in score order,
+   * and the worklet applies them in time order: two events at the same instant ("clear the
+   * stops", then "draw these three"; a key released and struck again) must keep their order.
+   * When the slip was per call, the second of such a pair was stamped 0.1 ms before the first
+   * and the organ did them in reverse: stops cleared after they were drawn, restruck notes
+   * silenced.
+   */
+  scoreEventTime(performanceMs) {
+    if (!this.ctx) return null;
+    const nowSec = performance.now() / 1000;
+    const seen = this.ctx.currentTime - nowSec;
+    if (this._clockOffset === undefined || seen > this._clockOffset || seen < this._clockOffset - 0.1) {
+      this._clockOffset = seen;
+    } else {
+      this._clockOffset -= Math.min(1e-3, Math.max(0, nowSec - this._clockSeenSec) * 1e-3);
+    }
+    this._clockSeenSec = nowSec;
+    let at = performanceMs / 1000 + this._clockOffset + SCORE_EVENT_DELAY_SEC;
+    // A step back of more than a moment is a new clock (suspended context), not a reordering.
+    if (this._lastEventAt !== undefined && at < this._lastEventAt && at > this._lastEventAt - 0.05) at = this._lastEventAt;
+    this._lastEventAt = at;
+    return at;
+  }
+
+  /** Counts that say whether playback is being disturbed, and by what (see App.audioHealth). */
+  health() {
+    const stats = this.ctx && this.ctx.playbackStats;
+    return {
+      ...(this.workletHealth || {}),
+      // Audio the browser could not deliver in time (Chrome 131+): the output device ran dry
+      underruns: stats ? stats.fallbackFramesEvents ?? stats.underrunEvents ?? null : null,
+      underrunSeconds: stats ? stats.fallbackFramesDuration ?? stats.underrunDuration ?? null : null,
+      state: this.ctx ? this.ctx.state : 'none',
+      sampleRate: this.ctx ? this.ctx.sampleRate : null,
+      baseLatencyMs: this.ctx ? Math.round((this.ctx.baseLatency || 0) * 1000) : null,
+      outputLatencyMs: this.ctx ? Math.round((this.ctx.outputLatency || 0) * 1000) : null,
+    };
+  }
+
+  noteOn(manual, midi) {
+    this.postWorklet({ type: 'note_on', manual, midi });
+  }
+
+  noteOff(manual, midi) {
+    this.postWorklet({ type: 'note_off', manual, midi });
+  }
+
+  allNotesOff() {
+    this.postWorklet({ type: 'all_notes_off' });
+  }
+
+  setStop(stopId, enabled) {
+    this.postWorklet({ type: 'set_stop', stopId, enabled });
+  }
+
+  setStops(stopIds) {
+    this.postWorklet({ type: 'set_stops', stops: Array.from(stopIds) });
+  }
+
+  setCoupler(coupler, enabled) {
+    this.postWorklet({ type: 'set_coupler', coupler, enabled });
+  }
+
+  setSwell(val) {
+    this.postWorklet({ type: 'set_swell', value: val });
+  }
+
+  setTremulant(enabled) {
+    this.postWorklet({ type: 'set_tremulant', enabled });
+  }
+
+  setWindSag(enabled) {
+    this.postWorklet({ type: 'set_wind_sag', enabled });
+  }
+
+  triggerImpulseTest() {
+    this.postWorklet({ type: 'impulse_test' });
+  }
+}

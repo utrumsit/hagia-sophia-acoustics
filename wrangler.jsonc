@@ -1,0 +1,16 @@
+{
+  // Static site on a Cloudflare Worker with assets only (no Worker code).
+  // Build first: node tools/build_site.mjs
+  "name": "grandchoeur",
+  "compatibility_date": "2026-09-15",
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "grandchoeur.com", "custom_domain": true },
+    { "pattern": "www.grandchoeur.com", "custom_domain": true },
+  ],
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page",
+  },
+}
