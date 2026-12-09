@@ -35,6 +35,9 @@ const PANEL_IDS = ['drawer-stops', 'drawer-acoustics', 'drawer-keys', 'explainer
 const TOUR_OPENING_PIECE = 'bach_toccata_bwv565';
 const AUTOPLAY_KEY = 'organ.autoplay';   // '0' once the visitor has switched playing on off
 const AUTOPLAY_GAP_MS = 3000;            // the last chord rings in the building before the next piece
+const RESUME_KEY = 'organ.resume';       // { piece, t }: the piece and the second it had reached, for a reload
+const RESUME_SAVE_EVERY_MS = 2000;
+const PIECE_PARAM = 'piece';             // ?piece=<id>: the address always names the current piece
 const TEST_ERA = 'Test signals';         // never played on to, and never played on from
 
 // Frame pacing (see _frameDue): shortest time between drawn frames, in ms
@@ -259,6 +262,8 @@ class CathedralOrganApp {
     this.demoStartMs = 0;
     this.demoTimers = [];
     this._playToken = 0;
+    this._resume = null;          // { id, t }: what a reload or a link asked for, until it is cued
+    this._lastResumeSaveMs = 0;
     this._importCount = 0;
     this._seekDragging = false;
     this._lastProgressMs = 0;
@@ -2628,9 +2633,115 @@ class CathedralOrganApp {
       this.pauseDemo();
       this._announce('Paused.');
     } else if (this.demoPlaying) {
-      this.resumeDemo();
+      this._resumeWithAudio();
     } else if (this.currentPieceId) {
-      this.playPiece(this.currentPieceId);
+      const from = this._resume && this._resume.id === this.currentPieceId ? this._resume.t : 0;
+      this.playPiece(this.currentPieceId, from);
+    }
+  }
+
+  /**
+   * Resume a paused piece. After a reload the piece is waiting where it was left and nothing
+   * has made a sound yet, so this may be the moment the audio engine starts: like playPiece,
+   * it has to begin inside the click or key press.
+   */
+  async _resumeWithAudio() {
+    this.audio.unlockSync();
+    this.mediaControls.hold(this.audio.ctx?.sampleRate);
+    if (!this.audio.ready) {
+      const token = this._playToken;
+      try {
+        await this._ensureAudio();
+      } catch (err) {
+        console.error('Could not start the audio engine:', err);
+        return;
+      }
+      if (token !== this._playToken || !this.demoPlaying || !this.demoPaused) return;
+    }
+    this.resumeDemo();
+  }
+
+  /** What the opening screen starts: the piece a reload or a link left waiting, else the opening piece. */
+  _playOpeningPiece() {
+    if (this.demoPlaying && this.demoPaused) {
+      this._resumeWithAudio();
+      return;
+    }
+    const opener = this._pieceById(TOUR_OPENING_PIECE) || this.repertoire[0];
+    const id = this._resume?.id ?? opener?.id;
+    if (id) this.playPiece(id, this._resume?.id === id ? this._resume.t : 0);
+  }
+
+  /**
+   * Put back what the last visit, or a link, left: `?piece=<id>` names a piece, and
+   * localStorage remembers the piece that was playing and how far it had got. The piece is
+   * cued paused at that point (registration included), with its page on the music desk. It
+   * does not start by itself: a browser lets nothing sound before a click or a key press.
+   */
+  async restoreSession(linkedId) {
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(RESUME_KEY) || 'null');
+    } catch {
+      saved = null;
+    }
+    const linked = linkedId ? this._pieceById(linkedId) : null;
+    // A link wins over what was playing last time; the saved second only counts for its own piece.
+    const piece = linked || (!linkedId && saved ? this._pieceById(saved.piece) : null);
+    if (!piece) return;
+    const t = saved && saved.piece === piece.id && Number.isFinite(saved.t) ? Math.max(0, saved.t) : 0;
+    this._resume = { id: piece.id, t };
+    this.currentPieceId = piece.id;
+    this._syncAddress();
+    const token = this._playToken;
+    try {
+      const score = await loadScore(piece.id);
+      // Something was started while the score was on its way: that is what the visitor wants.
+      if (token !== this._playToken || this.demoPlaying || this.demoLoading) return;
+      const from = t < score.duration - 2 ? t : 0;
+      this._resume = null;
+      this.demoScore = score;
+      this.demoPlaying = true;
+      this.demoPaused = true;
+      this.console3d?.setSheetMusic?.(score, piece);
+      this.console3d?.setSheetTime?.(from);
+      this._cueScore(from, true, false);
+      this._syncPlayerUI();
+    } catch (err) {
+      console.warn('Could not bring back the last piece:', piece.id, err);
+    }
+  }
+
+  /** Keep `?piece=` in the address in step with the current piece (other parameters stay). */
+  _syncAddress() {
+    try {
+      const piece = this._pieceById(this.currentPieceId);
+      const url = new URL(window.location.href);
+      // A file the visitor opened has no address anyone else could use.
+      if (piece && piece.era !== YOUR_FILES) url.searchParams.set(PIECE_PARAM, piece.id);
+      else url.searchParams.delete(PIECE_PARAM);
+      if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+    } catch {
+      // an address that cannot be rewritten (a sandboxed frame): the player works without it
+    }
+  }
+
+  /** Remember the current piece and its position for the next load of the page. */
+  _saveResume() {
+    if (!this._everPlayed) return; // nothing has been chosen yet
+    const piece = this._pieceById(this.currentPieceId);
+    if (!piece) return;
+    this._lastResumeSaveMs = performance.now();
+    try {
+      if (piece.era === YOUR_FILES) {
+        localStorage.removeItem(RESUME_KEY); // the file itself is gone after a reload
+        return;
+      }
+      let t = 0;
+      if (this.demoPlaying) t = this.demoPaused ? this.demoPosSec : (performance.now() - this.demoStartMs) / 1000;
+      localStorage.setItem(RESUME_KEY, JSON.stringify({ piece: piece.id, t: Math.max(0, Math.round(t * 10) / 10) }));
+    } catch {
+      // storage refused (private browsing): a reload starts from the beginning
     }
   }
 
@@ -2672,13 +2783,15 @@ class CathedralOrganApp {
     return true;
   }
 
-  /** Load a piece from the catalogue (fetching it if need be) and play it from the start. */
-  async playPiece(id) {
+  /** Load a piece from the catalogue (fetching it if need be) and play it, from the start unless told otherwise. */
+  async playPiece(id, fromSec = 0) {
     const piece = this._pieceById(id);
     if (!piece) return;
     const token = ++this._playToken;
     this.stopDemo();
+    this._resume = null;
     this.currentPieceId = id;
+    this._syncAddress();
     this.demoLoading = true;
     // Still inside the click or key press that asked for the piece, which is the only moment a
     // browser lets the media controls' sound start (see media-controls.js).
@@ -2689,7 +2802,7 @@ class CathedralOrganApp {
       const [score] = await Promise.all([piece.score || loadScore(piece.id), this._ensureAudio()]);
       if (token !== this._playToken) return;
       this.demoLoading = false;
-      this._startScore(score);
+      this._startScore(score, fromSec > 0 && fromSec < score.duration - 2 ? fromSec : 0);
       this._announce(`Playing ${piece.title}${piece.composer ? `, ${piece.composer}` : ''}.`);
     } catch (err) {
       if (token !== this._playToken) return;
@@ -2842,7 +2955,8 @@ class CathedralOrganApp {
     const btn = document.getElementById('btn-demo-play');
     if (btn) {
       btn.dataset.state = this.demoLoading ? 'loading' : sounding ? 'playing' : 'stopped';
-      btn.setAttribute('aria-label', sounding ? 'Pause' : this.demoPaused ? 'Resume' : 'Play');
+      // A piece cued at its very start (a link to it) has nothing to resume.
+      btn.setAttribute('aria-label', sounding ? 'Pause' : this.demoPaused && this.demoPosSec > 0 ? 'Resume' : 'Play');
       btn.setAttribute('aria-busy', String(this.demoLoading));
     }
 
@@ -2891,6 +3005,8 @@ class CathedralOrganApp {
       duration,
       position,
     });
+    // Every change of state passes through here (play, pause, seek, stop, the next piece).
+    this._saveResume();
   }
 
   _updatePlayerProgress(now, force = false) {
@@ -2905,6 +3021,7 @@ class CathedralOrganApp {
       pos = clamp(pos, 0, duration);
     }
     if (this.demoPlaying) this.console3d?.setSheetTime(pos);
+    if (this.demoPlaying && !this.demoPaused && now - this._lastResumeSaveMs > RESUME_SAVE_EVERY_MS) this._saveResume();
     const seek = document.getElementById('demo-seek');
     if (seek) {
       const value = String(Math.round(pos));
@@ -2932,8 +3049,7 @@ class CathedralOrganApp {
       // Nobody should arrive in a silent building: of the first visitors from Hacker News,
       // four in five never heard a note. The click that enters is the gesture audio needs,
       // so the opening piece starts here as it does on the tour.
-      const opener = this._pieceById(TOUR_OPENING_PIECE) || this.repertoire[0];
-      if (opener) this.playPiece(opener.id);
+      this._playOpeningPiece();
       document.getElementById('btn-demo-play')?.focus({ preventScroll: true });
     });
     document.getElementById('tour-next')?.addEventListener('click', () => this._goToTourStep(this.tourStep + 1));
@@ -2981,7 +3097,8 @@ class CathedralOrganApp {
     if (!piece) return;
     Promise.resolve(piece.score || loadScore(piece.id))
       .then((score) => {
-        if (!this.demoScore) this.console3d?.setSheetMusic(score, piece);
+        // Not if a piece is on the desk already, or one from the last visit is on its way there.
+        if (!this.demoScore && !this._resume) this.console3d?.setSheetMusic(score, piece);
       })
       .catch(() => {});
   }
@@ -3136,6 +3253,12 @@ window.addEventListener('DOMContentLoaded', async () => {
   //   ?cam=x,y,z,lx,ly,lz              start at an arbitrary pose (position + look-at, meters)
   //   ?hud=0                           hide the interface
   //   ?intro=0                         skip the welcome and tour; ?intro=1 always shows them
+  // And one for everybody: ?piece=<id> opens that piece (see restoreSession).
+  app.restoreSession(q.get(PIECE_PARAM));
+  // The frame loop saves the position while a piece plays; a hidden tab has no frames, and a
+  // reload should find the second the piece had really reached.
+  window.addEventListener('pagehide', () => app._saveResume());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) app._saveResume(); });
   const view = q.get('view');
   if (view) app._setCameraView(view, true);
   const cam = (q.get('cam') || '').split(',').map(Number);
