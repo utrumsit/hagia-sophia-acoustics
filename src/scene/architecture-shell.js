@@ -237,10 +237,17 @@ export function buildShell(ctx) {
         const u = upperStoreys(L, len);
         main.addParts(a.parts);
         main.addParts(u.parts);
-        const aisle = groundWallStorey(L, len, { T: aisleWallT, yTop: aisleTopY, apexY: yArcade - 0.26 });
-        modules.set(key, { main, mainCols: u.cols, aisle, arc: a });
+        modules.set(key, { main, mainCols: u.cols, arc: a });
       }
       return modules.get(key);
+    };
+    const aisles = new Map();
+    const aisleFor = (len, benchEnds) => {
+      const key = `${len.toFixed(3)}:${benchEnds}`;
+      if (!aisles.has(key)) {
+        aisles.set(key, groundWallStorey(L, len, { T: aisleWallT, yTop: aisleTopY, apexY: yArcade - 0.26, benchEnds }));
+      }
+      return aisles.get(key);
     };
     const nBays = bayZ.length - 1;
     for (let i = 0; i < nBays; i++) {
@@ -250,16 +257,19 @@ export function buildShell(ctx) {
       const zMid = 0.5 * (za + zb);
       const mod = moduleFor(len);
       const gv = (i + (zone === 'east' ? 2 : 0)) % 4;
+      const first = i === 0;
+      const last = i === nBays - 1;
 
       const Mn = northWall(zMid);
       put(mod.main, Mn, zone, { cut, glassN: gv, glassS: (gv + 1) % 4 });
       putCols(mod.mainCols, Mn, { cut });
+      // Where the aisle opens into a transept arm the bench ends in the open and is closed off
+      // (the aisle wall's local -X end is its east end).
+      const aisle = aisleFor(len, [last && lastAtCrossing ? 0 : null, first && firstAtCrossing ? 0 : null]);
       const Ma = northAisleWall(zMid);
-      put(mod.aisle.parts, Ma, zone, { cut, glassN: (gv + 2) % 4, glassS: (gv + 3) % 4 });
-      putCols(mod.aisle.cols, Ma, { cut });
+      put(aisle.parts, Ma, zone, { cut, glassN: (gv + 2) % 4, glassS: (gv + 3) % 4 });
+      putCols(aisle.cols, Ma, { cut });
 
-      const first = i === 0;
-      const last = i === nBays - 1;
       const zv0 = first && firstAtCrossing ? za + 0.5 : za;
       const zv1 = last && lastAtCrossing ? zb - 0.5 : zb;
 
@@ -335,7 +345,10 @@ export function buildShell(ctx) {
   // Choir aisle end walls and the masonry that ties them to the apse.
   {
     const len = aisleFaceX - (pierX + T * 0.5);
-    const end = groundWallStorey(L, len, { T: aisleWallT, yTop: aisleTopY, apexY: yArcade - 0.5, margin: 0.3, maxHalfW: 0.55 });
+    // The bench's inner end (local -X) stops against the last choir pier's plinth: closed off.
+    const end = groundWallStorey(L, len, {
+      T: aisleWallT, yTop: aisleTopY, apexY: yArcade - 0.5, margin: 0.3, maxHalfW: 0.55, benchEnds: [0, null],
+    });
     const m = placeY(Math.PI, -(pierX + T * 0.5 + len * 0.5), 0, aisleEndFaceZ);
     put(end.parts, m, 'east', { glassN: 0, glassS: 1 });
     putCols(end.cols, m, {});
@@ -771,9 +784,13 @@ export function buildShell(ctx) {
         return Math.acos(clamp(d0.dot(d1), -1, 1));
       };
       const outerExt = aisleWallT * Math.tan(Math.max(turnAt(i), turnAt(i + 1)) * 0.5) + 0.02;
+      // The raised sanctuary floor runs out under the apse walls (see `buildSanctuary`), so the
+      // bench and dado arcade stand on it. Beside the entrance piers the bench stops where its
+      // front clears the floor's west edge on the pier line (z = zA) and is closed off.
+      const pierEnd = (0.44 * Math.abs(nIn.z)) / Math.max(0.2, Math.abs(dir.z));
       const bay = groundWallStorey(L, len, {
         T: aisleWallT, yTop: H + 0.3, apexY: yWallApex - 0.45, sillY: L.apseDadoH + 0.25, margin: 0.4,
-        outerExt,
+        outerExt, floorY: L.sanctuaryY, benchEnds: [i === nSeg - 1 ? pierEnd : null, i === 0 ? pierEnd : null],
       });
       const wallArch = makeArch(len * 0.5, yWallApex - spring);
       bay.parts.add('rib', sweep(
@@ -791,7 +808,7 @@ export function buildShell(ctx) {
         const prevDir = new V3().subVectors(a, pts[i - 1]).normalize();
         const nPrev = new V3(prevDir.z, 0, -prevDir.x);
         const bis = new V3().addVectors(nPrev, nIn).normalize();
-        const sb = shaftBundle({ y0: 0, y1: ySpring, plinth: true, single: true, main: 0.15, rings: [L.apseDadoH + 0.1, ...stringYs] });
+        const sb = shaftBundle({ y0: L.sanctuaryY, y1: ySpring, plinth: true, single: true, main: 0.15, rings: [L.apseDadoH + 0.1, ...stringYs] });
         const Ms = placeY(Math.atan2(bis.x, bis.z), a.x - bis.x * 0.06, 0, a.z - bis.z * 0.06);
         putOne(sb.parts, Ms, 'east');
         for (const c of sb.crockets) inst.add('crocket', 'trim', mul(Ms, crocketMatrix(c, c.x || 0, c.z || 0)));

@@ -19,6 +19,9 @@ const AZ = new V3(0, 0, 1);
 
 // UV tile for marble furniture (steps, altar): close to the floor's paving module.
 const MARBLE_TILE_METERS = 2.6;
+// The sanctuary marble material maps world space onto slabs this size, joints on a grid at
+// multiples of it (sanctuaryMarble in textures.js: a 2.4 m tile of 3 x 3 slabs).
+const MARBLE_SLAB_METERS = 0.8;
 
 // Pew layout
 const PEW_ROW_SPACING = 1.08;
@@ -98,9 +101,15 @@ function flameGeo(widen = 1) {
   return g;
 }
 
+/** Turned brass candlestick: a rolled rim, a trumpet foot, knops on the stem and a drip pan. */
 function candlestickProfile(h) {
   const p = new ProfilePath();
-  p.to(0.001, 0).to(0.115, 0).to(0.118, 0.015).to(0.09, 0.03).to(0.05, 0.05).to(0.028, 0.075)
+  p.to(0.001, 0).to(0.096, 0).arc(0.096, 0.012, 0.012, -90, 90, 5).to(0.09, 0.026);
+  for (let i = 1; i <= 5; i++) {
+    const t = i / 5;
+    p.to(0.03 + 0.06 * (1 - t) * (1 - t), 0.026 + 0.056 * t);
+  }
+  p.to(0.036, 0.086).to(0.036, 0.096).to(0.026, 0.1)
     .to(0.022, 0.12).arc(0.022, 0.15, 0.03, -90, 90, 5)
     .to(0.018, 0.19).to(0.016, h * 0.55).arc(0.016, h * 0.6, 0.024, -90, 90, 5)
     .to(0.016, h * 0.66).to(0.02, h - 0.07).to(0.07, h - 0.035).to(0.075, h - 0.02).to(0.03, h - 0.015)
@@ -236,27 +245,37 @@ function buildSanctuary(ctx) {
   const stepH = sanctuaryY / 3;
   const front0 = zA - 2.6;
   const sw0 = Math.min(pierX * 0.825, naveHalf - 1.0);
-  const k = (naveHalf / pierX) * 1.01;
   const marble = (geo, m = null) => batch.add('marble@east', geo, m, 'box', MARBLE_TILE_METERS);
 
   const nosing = prepProfile([[0, 0], [-0.012, 0.026], [-0.036, 0.036], [-0.06, 0.026], [-0.072, 0]]);
   for (let s = 0; s < 3; s++) {
     const zf = front0 + s * 0.5;
     const sw = sw0 - s * 0.32;
+    // In the choir bay the steps have side flights; in the apse they run out under the walls
+    // on the apse floor's plan, so the raised floor meets the walls all round. The apse's wall
+    // bench and dado arcade stand on it (see the apse in `buildShell`).
     const outline = [[-sw, zf], [sw, zf], [sw, zA]];
-    for (let i = apsePts.length - 2; i >= 1; i--) {
+    for (let i = apsePts.length - 1; i >= 0; i--) {
       const [x, z] = apsePts[i];
-      outline.push([Math.max(-sw, Math.min(sw, x * k)), z + 0.3]);
+      outline.push([x * 1.06, z + (z > zA ? 0.35 : 0)]);
     }
     outline.push([-sw, zA]);
     const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, -z)));
     const g = new THREE.ExtrudeGeometry(shape, { depth: stepH, bevelEnabled: false });
     g.rotateX(-Math.PI * 0.5);
     marble(g, translate(0, s * stepH, 0));
-    // Rounded nosing along the front and side edges
+    // Rounded nosing along the front and side edges. The top step's nosing also runs along the
+    // edge where the side flights meet the raised apse floor, on into the entrance piers.
     const yTop = (s + 1) * stepH;
     const edge = [new V3(-sw, yTop, zA), new V3(-sw, yTop, zf), new V3(sw, yTop, zf), new V3(sw, yTop, zA)];
     const edgeN = [new V3(-1, 0, 0), new V3(0, 0, -1), new V3(1, 0, 0)];
+    if (s === 2) {
+      const xp = pierX - 0.5;
+      edge.unshift(new V3(-xp, yTop, zA));
+      edge.push(new V3(xp, yTop, zA));
+      edgeN.unshift(new V3(0, 0, -1));
+      edgeN.push(new V3(0, 0, -1));
+    }
     marble(sweep(polylineNodes(edge, edgeN, AY, {}), nosing));
   }
 
@@ -299,18 +318,24 @@ function buildSanctuary(ctx) {
   const colG = colonnetteGeo(scr.colH, 0.026, 8);
   for (const cx of scr.cols) batch.add('gold@east', colG, translate(-cx, ya + 0.14, frontZ - 0.035), 'keep');
 
-  // Gradine (shelf) carrying the cross and candlesticks
+  // Gradine (shelf) carrying the cross and candlesticks, deep enough for their feet. The marble
+  // is laid in slabs on a world grid, so the shelf is kept inside one slab course, as far back
+  // on the mensa as that allows: a joint along it reads as a split down its end faces.
   const yg = yMensa + 0.13;
-  const gz = altarZ + hd - 0.12;
-  marble(boxGeo(-hw + 0.1, yg, gz - 0.16, hw - 0.1, yg + 0.16, gz + 0.16));
+  const gDepth = 0.4;
+  const gBackMax = altarZ + md - 0.08;
+  const joint = Math.floor(gBackMax / MARBLE_SLAB_METERS) * MARBLE_SLAB_METERS;
+  const gBack = gBackMax - joint >= gDepth ? gBackMax : joint - 0.01;
+  const gz = gBack - gDepth * 0.5;
+  marble(boxGeo(-hw + 0.1, yg, gBack - gDepth, hw - 0.1, yg + 0.16, gBack));
   const yShelf = yg + 0.16;
 
-  // Altar cross: stepped foot, knop, and a cross with trefoil terminals
+  // Altar cross: turned stepped foot (inside the shelf), knop, and a cross with trefoil terminals
   const gold = [];
   const foot = new ProfilePath();
-  foot.to(0.001, 0).to(0.2, 0).to(0.2, 0.03).to(0.15, 0.06).to(0.11, 0.07).to(0.07, 0.13).to(0.035, 0.2)
-    .arc(0.035, 0.25, 0.045, -90, 90, 5).to(0.03, 0.31).to(0.026, 0.46).to(0.001, 0.46);
-  gold.push(lathe(foot, 8, { faceted: true }));
+  foot.to(0.001, 0).to(0.158, 0).to(0.16, 0.004).to(0.16, 0.024).to(0.12, 0.05).to(0.09, 0.06).to(0.06, 0.12)
+    .to(0.035, 0.2).arc(0.035, 0.25, 0.045, -90, 90, 6).to(0.03, 0.31).to(0.026, 0.46).to(0.001, 0.46);
+  gold.push(lathe(foot, 32));
   const crossH = 1.5;
   const cy = 0.46 + crossH * 0.62;
   const bar = 0.075;
@@ -344,7 +369,7 @@ function buildSanctuary(ctx) {
 
   // Six candlesticks with wax candles; each flame is its own mesh so it can flicker
   const stickH = 0.62;
-  const stick = lathe(candlestickProfile(stickH), 12);
+  const stick = lathe(candlestickProfile(stickH), 24);
   const candleH = 0.52;
   const candle = new THREE.CylinderGeometry(0.02, 0.023, candleH, 10);
   candle.translate(0, stickH + candleH * 0.5 - 0.02, 0);

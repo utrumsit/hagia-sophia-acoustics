@@ -96,13 +96,27 @@ export function rollProfile(r = 0.05, cx = -0.025, cy = -0.02, segs = 8) {
   return prepProfile(pts, { closed: true, creaseDeg: 80 });
 }
 
-/** Stone wall bench. x: projection from the wall, y: height above the floor. */
-export function benchProfile(depth = 0.4, h = 0.46) {
+/**
+ * Stone wall bench. x: projection from the wall, y: height above the floor. `closed` adds the
+ * back and the underside so the section can be capped where the bench ends in the open.
+ */
+export function benchProfile(depth = 0.4, h = 0.46, { closed = false } = {}) {
   const p = new ProfilePath();
   p.to(depth - 0.04, 0).to(depth - 0.04, h - 0.11)
     .arc(depth - 0.04, h - 0.055, 0.055, -90, 90, 5)
     .to(0, h);
-  return prepProfile(p.pts);
+  if (closed) p.to(0, 0);
+  return prepProfile(p.pts, { closed });
+}
+
+/**
+ * Wall bench along the wall face (local X) from x0 to x1, standing on the floor at y0.
+ * `capLo` / `capHi` close the ends at x0 / x1 where the bench stops in the open; elsewhere it
+ * runs into the next bench, a respond or a wall and is left open.
+ */
+export function wallBench(x0, x1, { y0 = 0, depth = 0.42, h = 0.46, capLo = false, capHi = false } = {}) {
+  const nodes = [{ p: new V3(x0, y0, 0), n: AY, b: AZ }, { p: new V3(x1, y0, 0), n: AY, b: AZ }];
+  return sweep(nodes, benchProfile(depth, h, { closed: capLo || capHi }), { capStart: capLo, capEnd: capHi });
 }
 
 /** Chamfered plinth course at the foot of a wall. x: projection, y: height. */
@@ -459,10 +473,13 @@ export function arcadeStorey(L, bayLen, {
 /**
  * Ground storey for an outer wall: stone bench, blind dado arcade, sill string course and a
  * traceried window, in a wall of thickness T from the floor to yTop.
+ *   floorY:    floor level the bench and dado arcade stand on (the raised sanctuary floor)
+ *   benchEnds: [lo, hi] for the bench ends at local x = -hb / +hb. null runs the bench to the
+ *              bay edge; a number stops it that far short of the edge with a closed end.
  */
 export function groundWallStorey(L, bayLen, {
   T = L.aisleWallT, yTop, apexY, window = true, margin = 0.45, maxHalfW = 1.7, sillY = null,
-  outerExt = 0,
+  outerExt = 0, floorY = 0, benchEnds = [null, null],
 } = {}) {
   const P = new Parts();
   const cols = [];
@@ -472,13 +489,17 @@ export function groundWallStorey(L, bayLen, {
   const benchH = 0.46;
   const plateT = 0.16;
 
-  P.add('trim', sweepLine(new V3(-hb, 0, 0), new V3(hb, 0, 0), AY, AZ, benchProfile(0.42, benchH)));
+  const [endLo, endHi] = benchEnds;
+  P.add('trim', wallBench(-hb + (endLo ?? 0), hb - (endHi ?? 0), {
+    y0: floorY, h: benchH, capLo: endLo !== null, capHi: endHi !== null,
+  }));
 
   // Blind arcade standing on the bench in front of the wall face.
+  const yArc = floorY + benchH;
   const nArc = clamp(Math.round((bayLen - 2 * margin) / 0.95), 1, 9);
-  const scr = arcadeScreen({ len: bayLen, y0: benchH, y1: yStr - 0.08, n: nArc, margin, t: plateT, top: 0.12, ratio: 1.3 });
+  const scr = arcadeScreen({ len: bayLen, y0: yArc, y1: yStr - 0.08, n: nArc, margin, t: plateT, top: 0.12, ratio: 1.3 });
   P.add('trim', scr.plate, translate(0, 0, plateT));
-  for (const x of scr.cols) cols.push({ kind: 'dado', x, y: benchH, z: plateT * 0.5, h: scr.colH });
+  for (const x of scr.cols) cols.push({ kind: 'dado', x, y: yArc, z: plateT * 0.5, h: scr.colH });
   P.add('trim', boxGeo(-hb, yStr - 0.1, 0, hb, yStr - 0.02, plateT + 0.02));
   P.add('trim', stringCourse(-hb, hb, yStr, plateT * 0.6, 1.25));
 
