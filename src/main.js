@@ -48,6 +48,12 @@ const GUARD_EVERY_MS = 2000;
 const GUARD_UNDERRUNS = 3;           // dropouts within one check that count as trouble
 const GUARD_LOAD = 0.5;              // synth using more than this share of real time
 const GUARD_HOLD_MS = 60000;
+// The reverberation follows the listener (see _retraceIfListenerMoved)
+const LISTENER_RETRACE_METRES = 1.5;     // how far from the last traced spot before tracing again
+const LISTENER_RETRACE_GAP_RT60 = 0.55;  // wait this share of the reverberation time between traces,
+const LISTENER_RETRACE_GAP_MIN_MS = 1500; // within these limits: the engine has two convolver banks,
+const LISTENER_RETRACE_GAP_MAX_MS = 4000; // and a third response in a row ends the first one's tail
+const RAYCAST_GIVE_UP_MS = 15000;        // a trace that has not answered by then is taken for lost
 
 const BAND_COLORS = [
   '#e06c53', // 125 Hz
@@ -341,6 +347,7 @@ class CathedralOrganApp {
 
     // Position camera immediately at Organist Console POV
     this._setCameraView('console', true);
+    this._syncListenerParams();
     this.lastRaycastListenerPos = this.camPos.clone();
 
     // Interactive Acoustic Explainer State
@@ -355,9 +362,12 @@ class CathedralOrganApp {
     this._timelineLayout = null;
 
     // Raycaster Web Worker (cache-busted for v2 5-zone FOA protocol)
-    this.worker = new Worker('./src/raycaster-worker.js?v=2', { type: 'module' });
+    this.worker = new Worker('./src/raycaster-worker.js?v=3', { type: 'module' });
     this.raycastJobId = 0;
     this.raycastDebounce = null;
+    this._raycastTimerPending = false;  // a trace is scheduled and has not been sent yet
+    this._raycastsOutstanding = 0;      // traces sent to the worker and not yet answered
+    this._lastRaycastPostMs = 0;
     this.latestRaycastResult = null;
     this.worker.onmessage = (e) => this._onWorkerMessage(e.data);
 
@@ -619,19 +629,42 @@ class CathedralOrganApp {
     this.wavefront.setListenerPosition?.(pos);
   }
 
-  _syncListenerPosAndMaybeRaycast(force = false) {
-    // Real-time 5-zone 3D PannerNodes + 360° head-tracked FOA rotation handle camera moves
-    // and walking at 0 ms latency with ZERO clicks or freezes! Only re-raycast the heavy 5s IR
-    // when in Acoustic Explainer Mode (so 3D wall-bounce trajectories match your listener spot).
+  _syncListenerParams() {
     this.cathedralParams.listenerX = Number(this.camTargetPos.x.toFixed(2));
     this.cathedralParams.listenerY = Number(this.camTargetPos.y.toFixed(2));
     this.cathedralParams.listenerZ = Number(this.camTargetPos.z.toFixed(2));
-    if (!this.explainerActive) return;
-    const distMoved = this.camTargetPos.distanceTo(this.lastRaycastListenerPos);
-    if (force || distMoved > 3.5) {
-      this.lastRaycastListenerPos.copy(this.camTargetPos);
-      this._scheduleRaycast(force ? 280 : 480);
-    }
+  }
+
+  /**
+   * The listener is going somewhere else. The direct sound follows the camera every frame
+   * (panners and head rotation, _pushListenerPoseToAudio). The reverberation is a trace from
+   * one spot: `force` (a jump to a viewpoint) traces it again from the destination now, and a
+   * walk is picked up by _retraceIfListenerMoved, which the frame loop calls.
+   */
+  _syncListenerPosAndMaybeRaycast(force = false) {
+    this._syncListenerParams();
+    if (force) this._scheduleRaycast(280);
+  }
+
+  /**
+   * Trace the reverberation again when the listener is no longer where it was last traced
+   * from. Called every frame; it starts at most one trace at a time, and waits between them
+   * (see LISTENER_RETRACE_GAP_*), so a walk down the nave is followed in a few steps and the
+   * last one lands where the walk ends. Until 2026-12-09 this only happened while Sound paths
+   * was open: everywhere else the building kept the reverberation of the organ bench, which
+   * is most of what is heard, and walking changed next to nothing.
+   */
+  _retraceIfListenerMoved() {
+    if (this._raycastTimerPending) return;
+    const now = performance.now();
+    const sinceLast = now - this._lastRaycastPostMs;
+    if (this._raycastsOutstanding > 0 && sinceLast < RAYCAST_GIVE_UP_MS) return;
+    if (this.camTargetPos.distanceTo(this.lastRaycastListenerPos) < LISTENER_RETRACE_METRES) return;
+    const rt60 = this.latestRaycastResult?.metrics?.rt60 || 3.5;
+    const gapMs = clamp(rt60 * 1000 * LISTENER_RETRACE_GAP_RT60, LISTENER_RETRACE_GAP_MIN_MS, LISTENER_RETRACE_GAP_MAX_MS);
+    if (sinceLast < gapMs) return;
+    this._syncListenerParams();
+    this._scheduleRaycast(0);
   }
 
   // =========================================================================
@@ -843,6 +876,7 @@ class CathedralOrganApp {
 
     // 3. Push live 3D head pose to 5-Zone HRTF + FOA Audio Engine every frame!
     this._pushListenerPoseToAudio();
+    this._retraceIfListenerMoved();
 
     // Update Acoustics Lab listener coordinate readout ~10 Hz
     if (now - this._lastPoseDomMs > 100) {
@@ -2121,11 +2155,17 @@ class CathedralOrganApp {
       badge.classList.add('busy');
     }
 
+    this._raycastTimerPending = true;
     this.raycastDebounce = setTimeout(() => {
+      this._raycastTimerPending = false;
       const id = ++this.raycastJobId;
+      const params = { ...this.cathedralParams };
+      this._raycastsOutstanding++;
+      this._lastRaycastPostMs = performance.now();
+      this.lastRaycastListenerPos.set(params.listenerX, params.listenerY, params.listenerZ);
       this.worker.postMessage({
         id,
-        params: { ...this.cathedralParams },
+        params,
         options: {
           sampleRate: this.audio.getSampleRate(),
           numRays: this.numRays,
@@ -2133,11 +2173,14 @@ class CathedralOrganApp {
           maxDuration: 8.5,
           seed: 1337,
         },
+        // Where the reverberation has its calibrated level; every other spot is relative to it.
+        referenceListener: this._getViewPresetPose('console').pos,
       });
     }, delayMs);
   }
 
   _onWorkerMessage(msg) {
+    this._raycastsOutstanding = Math.max(0, this._raycastsOutstanding - 1);
     if (msg.id !== this.raycastJobId) return;
     const badge = document.getElementById('raycast-status');
     badge?.classList.remove('busy');

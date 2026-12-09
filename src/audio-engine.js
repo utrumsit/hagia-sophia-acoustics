@@ -10,9 +10,11 @@
  *   - 1 HRTF PannerNode placed at the 3D organ console (0, 8.6, 4.9) for realistic proximity mechanical action
  *
  * Reverb Path:
- *   - Dual A/B click-free crossfade banks, each convolving all 5 mono pipe zones into a shared
- *     4-channel First-Order Ambisonics (FOA: W, X, Y, Z) soundfield using two 2-channel ConvolverNodes
- *     per zone (convWX=[W,X], convYZ=[Y,Z] — 100% Web Audio spec compliant across Safari, Chrome & Firefox).
+ *   - Two banks (A/B), each convolving the 5 pipe zones, summed to mono, into a shared 4-channel
+ *     First-Order Ambisonics (FOA: W, X, Y, Z) soundfield with two 2-channel ConvolverNodes
+ *     (convWX=[W,X], convYZ=[Y,Z] — 100% Web Audio spec compliant across Safari, Chrome & Firefox).
+ *   - A new impulse response (the listener walked, the building changed) goes into the bank that
+ *     is not in use, and the sound going INTO the two banks is crossfaded: see loadRaycastIR().
  *   - Zero-latency 360° real-time 3D Head-Tracked FOA-to-Stereo Decoder driven every frame by
  *     setListenerPose(pos, forward, up).
  */
@@ -49,6 +51,10 @@ const SCORE_EVENT_DELAY_SEC = 0.12;
 export const OUTPUT_TRIM_DB = -12.6;
 export const OUTPUT_TRIM = Math.pow(10, OUTPUT_TRIM_DB / 20);
 export const OUTPUT_LIMITER = { thresholdDb: -1.5, kneeDb: 0, ratio: 20, attackSec: 0.001, releaseSec: 1.0 };
+
+// Changing the impulse response (see loadRaycastIR)
+const IR_SWAP_FADE_SEC = 0.28;   // crossfade of the sound entering the old and the new bank
+const BANK_MUTE_SEC = 0.05;      // fade-out of a bank that is still ringing when it has to be refilled
 
 const SIN_EAR = Math.sin(FOA_EAR_AZIMUTH_RAD);
 const COS_EAR = Math.cos(FOA_EAR_AZIMUTH_RAD);
@@ -115,7 +121,7 @@ export class OrganAudioEngine {
     // Real-time 3D head-tracked FOA-to-stereo decoder matrix GainNodes
     this.decoder = null;
 
-    // Dual A/B 5-zone FOA convolution banks for glitch-free live IR crossfading
+    // Two FOA convolution banks: one in use, one free for the next impulse response
     this.banks = [];
     this.activeBank = 0;
 
@@ -132,6 +138,7 @@ export class OrganAudioEngine {
     this.ready = false;
     this.initializing = null;
     this._fadeCleanupTimer = null;
+    this._bankMuteTimer = null;
     this._irLoadSeq = 0;
     this._silent2Ch = null;
     this._lastAppliedPoseKey = '';
@@ -307,19 +314,23 @@ export class OrganAudioEngine {
         this._silent2Ch = silent2Ch;
         this.banks = [];
         for (let b = 0; b < 2; b++) {
-          const initGain = b === 0 ? 1.0 : 0.0;
+          // What a bank is fed (inGain) is what changes hands between impulse responses. Its
+          // outputs stay open, so that whatever it has already been fed rings out in full.
+          const inGain = makeMonoBus();
+          inGain.gain.value = b === 0 ? 1.0 : 0.0;
+          this.reverbIn.connect(inGain);
 
           const bankWX = this.ctx.createGain();
           bankWX.channelCount = 2;
           bankWX.channelCountMode = 'explicit';
           bankWX.channelInterpretation = 'discrete';
-          bankWX.gain.value = initGain;
+          bankWX.gain.value = 1.0;
 
           const bankYZ = this.ctx.createGain();
           bankYZ.channelCount = 2;
           bankYZ.channelCountMode = 'explicit';
           bankYZ.channelInterpretation = 'discrete';
-          bankYZ.gain.value = initGain;
+          bankYZ.gain.value = 1.0;
 
           const splitWX = this.ctx.createChannelSplitter(2);
           const splitYZ = this.ctx.createChannelSplitter(2);
@@ -333,21 +344,24 @@ export class OrganAudioEngine {
           const convWX = this.ctx.createConvolver();
           convWX.normalize = false;
           convWX.buffer = silent2Ch;
-          this.reverbIn.connect(convWX);
+          inGain.connect(convWX);
           convWX.connect(bankWX);
 
           const convYZ = this.ctx.createConvolver();
           convYZ.normalize = false;
           convYZ.buffer = silent2Ch;
-          this.reverbIn.connect(convYZ);
+          inGain.connect(convYZ);
           convYZ.connect(bankYZ);
 
           this.banks.push({
             convolvers: [convWX, convYZ],
+            inGain,
             bankWX,
             bankYZ,
             splitWX,
             splitYZ,
+            irSeconds: 0,     // length of the impulse response it holds (0: the silent stand-in)
+            ringsUntilMs: 0,  // performance.now() until which it is still sounding a tail
           });
         }
 
@@ -601,8 +615,19 @@ export class OrganAudioEngine {
   }
 
   /**
-   * Load freshly raycasted 5-Zone First-Order Ambisonics IRs into the ultra-lean 2-Convolver
-   * inactive bank (1 convolver per frame -> zero CoreAudio spikes!), then crossfade smoothly!
+   * Put a freshly traced impulse response into use. This happens every few metres while the
+   * listener walks, so it must be inaudible as an event.
+   *
+   * The response goes into the bank that is not in use (one ConvolverNode buffer per animation
+   * frame, so the audio thread never rebuilds several long FFT tables at once). Then the sound
+   * going INTO the two banks is crossfaded, not what comes out of them: everything already
+   * played keeps ringing through the response it was played into, to the end of its tail, and
+   * only new sound takes the new one. (Crossfading the outputs, as this used to do, threw away
+   * the tail of everything played before the change: a final chord dying away was cut short
+   * the moment the listener took a step.) The old bank is emptied once its tail is over.
+   *
+   * There are only two banks. If the free one is still ringing when the next response arrives
+   * (two changes within one reverberation time), its remaining tail is faded out first.
    */
   loadRaycastIR(raycastResult) {
     if (!raycastResult) return;
@@ -658,74 +683,94 @@ export class OrganAudioEngine {
     bufYZ.copyToChannel(irChannels[3], 1);
 
     const buffers = [bufWX, bufYZ];
+    const irSeconds = bufSamples / ctxRate;
     const seq = ++this._irLoadSeq;
-    // This load refills the inactive bank. If the previous crossfade's cleanup is still
-    // pending it would overwrite the buffers assigned below with silence, and the reverb
-    // (most of the level at the default mix) would be gone until the next trace.
+    // This load refills the bank that is not in use. A cleanup still pending from the previous
+    // change would overwrite the buffers assigned below with silence, and the reverb (most of
+    // the level at the default mix) would be gone until the next trace.
     clearTimeout(this._fadeCleanupTimer);
+    clearTimeout(this._bankMuteTimer);
     const nextBankIdx = 1 - this.activeBank;
     const curBank = this.banks[this.activeBank];
     const nextBank = this.banks[nextBankIdx];
 
-    // Ensure inactive bank is muted before staggered buffer writes
-    const t0 = this.ctx.currentTime;
-    nextBank.bankWX.gain.cancelScheduledValues(t0);
-    nextBank.bankYZ.gain.cancelScheduledValues(t0);
-    nextBank.bankWX.gain.setValueAtTime(0.0, t0);
-    nextBank.bankYZ.gain.setValueAtTime(0.0, t0);
-
     // Stagger assigning 1 ConvolverNode buffer per animation frame (~16ms apart)
-    // so CoreAudio NEVER stalls rebuilding 4+ long FFT partition tables at once!
+    // so CoreAudio NEVER stalls rebuilding several long FFT partition tables at once!
     const scheduleStep = (fn) => {
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fn);
       else setTimeout(fn, 16);
     };
 
     const assignStep = (idx) => {
-      if (seq !== this._irLoadSeq || !this.ctx) return; // Superseded by newer position
+      if (seq !== this._irLoadSeq || !this.ctx) return; // Superseded by a newer response
       if (idx < buffers.length) {
         nextBank.convolvers[idx].buffer = buffers[idx];
         scheduleStep(() => assignStep(idx + 1));
         return;
       }
 
-      // All 4 buffers ready in inactive bank -> smooth click-free 280 ms crossfade!
+      // Both buffers are in. The bank has been fed nothing since, so opening its outputs is silent.
       const now = this.ctx.currentTime;
-      const fadeSec = 0.28;
+      for (const g of [nextBank.bankWX.gain, nextBank.bankYZ.gain]) {
+        g.cancelScheduledValues(now);
+        g.setValueAtTime(1.0, now);
+      }
+      nextBank.irSeconds = irSeconds;
+      nextBank.ringsUntilMs = 0;
 
-      const fadePair = (gainParam, target) => {
+      const fadeInput = (gainParam, target) => {
         gainParam.cancelScheduledValues(now);
         gainParam.setValueAtTime(gainParam.value, now);
-        gainParam.linearRampToValueAtTime(target, now + fadeSec);
+        gainParam.linearRampToValueAtTime(target, now + IR_SWAP_FADE_SEC);
       };
-
-      fadePair(curBank.bankWX.gain, 0.0);
-      fadePair(curBank.bankYZ.gain, 0.0);
-      fadePair(nextBank.bankWX.gain, 1.0);
-      fadePair(nextBank.bankYZ.gain, 1.0);
+      fadeInput(curBank.inGain.gain, 0.0);
+      fadeInput(nextBank.inGain.gain, 1.0);
 
       this.activeBank = nextBankIdx;
 
-      // Clear old bank buffers after fade finishes (also staggered 1 per frame!)
+      // The old bank rings out, then gives its buffers up (also staggered 1 per frame).
       clearTimeout(this._fadeCleanupTimer);
       const silent2Ch = this._silent2Ch;
-      if (silent2Ch) {
-        this._fadeCleanupTimer = setTimeout(() => {
-          if (!curBank || !curBank.convolvers) return;
-          if (seq !== this._irLoadSeq || this.banks[this.activeBank] === curBank) return;
-          const clearIdx = (ci) => {
-            // A newer load is filling this bank: leave it alone.
-            if (seq !== this._irLoadSeq) return;
-            if (this.banks[this.activeBank] === curBank || ci >= curBank.convolvers.length) return;
-            curBank.convolvers[ci].buffer = silent2Ch;
-            scheduleStep(() => clearIdx(ci + 1));
-          };
-          clearIdx(0);
-        }, Math.round((fadeSec + 0.12) * 1000));
-      }
+      if (curBank.irSeconds <= 0 || !silent2Ch) return;
+      const ringMs = this._bankCleanupDelayMs(curBank.irSeconds);
+      curBank.ringsUntilMs = performance.now() + ringMs;
+      this._fadeCleanupTimer = setTimeout(() => {
+        if (seq !== this._irLoadSeq || this.banks[this.activeBank] === curBank) return;
+        curBank.irSeconds = 0;
+        curBank.ringsUntilMs = 0;
+        const clearIdx = (ci) => {
+          // A newer load is filling this bank: leave it alone.
+          if (seq !== this._irLoadSeq) return;
+          if (this.banks[this.activeBank] === curBank || ci >= curBank.convolvers.length) return;
+          curBank.convolvers[ci].buffer = silent2Ch;
+          scheduleStep(() => clearIdx(ci + 1));
+        };
+        clearIdx(0);
+      }, ringMs);
     };
 
-    assignStep(0);
+    // From here on the bank being refilled takes in no new sound.
+    const t0 = this.ctx.currentTime;
+    nextBank.inGain.gain.cancelScheduledValues(t0);
+    nextBank.inGain.gain.setValueAtTime(0.0, t0);
+
+    if (nextBank.ringsUntilMs > performance.now()) {
+      // Still sounding the tail of the response before last. Replacing a convolver's buffer
+      // cuts its output dead, so fade that tail out first.
+      for (const g of [nextBank.bankWX.gain, nextBank.bankYZ.gain]) {
+        g.cancelScheduledValues(t0);
+        g.setValueAtTime(g.value, t0);
+        g.linearRampToValueAtTime(0.0, t0 + BANK_MUTE_SEC);
+      }
+      this._bankMuteTimer = setTimeout(() => assignStep(0), Math.round(BANK_MUTE_SEC * 1000) + 15);
+    } else {
+      assignStep(0);
+    }
+  }
+
+  /** How long after a change of impulse response the old bank is emptied: when its tail is over. */
+  _bankCleanupDelayMs(irSeconds) {
+    return Math.round((IR_SWAP_FADE_SEC + irSeconds + 0.2) * 1000);
   }
 
   postWorklet(msg) {

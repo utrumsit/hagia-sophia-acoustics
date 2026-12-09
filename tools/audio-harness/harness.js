@@ -709,7 +709,7 @@ async function computeIR({ sampleRate = 48000, listenerPos = LISTENERS.console.p
   const key = `${sampleRate}|${listenerPos.join(',')}|${numRays}`;
   if (irCache.has(key)) return irCache.get(key);
   const { DEFAULT_CATHEDRAL_PARAMS } = await import('/src/cathedral-geometry.js');
-  const worker = new Worker('/src/raycaster-worker.js?v=2', { type: 'module' });
+  const worker = new Worker('/src/raycaster-worker.js?v=3', { type: 'module' });
   const result = await new Promise((resolve, reject) => {
     worker.onmessage = (e) => (e.data.ok ? resolve(e.data.result) : reject(new Error(e.data.error)));
     worker.onerror = (e) => reject(new Error(e.message || 'raycaster worker failed'));
@@ -717,6 +717,8 @@ async function computeIR({ sampleRate = 48000, listenerPos = LISTENERS.console.p
       id: 1,
       params: { ...DEFAULT_CATHEDRAL_PARAMS, listenerX: listenerPos[0], listenerY: listenerPos[1], listenerZ: listenerPos[2] },
       options: { sampleRate, numRays, maxBounces: 140, maxDuration: 8.5, seed: 1337 },
+      // As the app does: the level of the reverberation is that of the bench, wherever the listener is.
+      referenceListener: LISTENERS.console.pos,
     });
   });
   worker.terminate();
@@ -751,7 +753,7 @@ async function renderEngine(opts) {
     initError = String(e && e.message ? e.message : e);
   }
   if (!engine.organNode) return { initError, engineReady: engine.ready };
-  if (opts.pendingIR) for (let i = 0; i < 6; i++) await nextFrame(); // staggered buffer assignment + crossfade scheduling
+  if (opts.pendingIR) for (let i = 0; i < 12; i++) await nextFrame(); // staggered buffer assignment + crossfade scheduling
   engine.setWetMix(opts.wetMix ?? 0.62);
   engine.setMasterVolume(opts.masterVolume ?? 0.88);
   const pose = opts.listener || LISTENERS.console;
@@ -789,8 +791,9 @@ async function renderEngine(opts) {
     } catch (e) {
       notes.push(`loadRaycastIR threw at t=${ld.t}: ${e.message}`);
     }
-    // the engine staggers buffer assignment over animation frames, then schedules the crossfade
-    for (let i = 0; i < 6; i++) await nextFrame();
+    // the engine staggers buffer assignment over animation frames (after a short fade-out if the
+    // bank it refills is still ringing), then schedules the crossfade
+    for (let i = 0; i < 12; i++) await nextFrame();
     if (ld.waitMs) await sleep(ld.waitMs); // let wall-clock timers (bank cleanup) run at this context time
   };
   for (const ld of loads) {
@@ -847,19 +850,21 @@ async function irRaceTest({ leads = [60, 30, 20, 12, 6, 2, -5], sampleRate = 480
       }
       await sleep(600);
       let armedAt = null;
+      // The cleanup timer is the one whose delay is the engine's own ring-out time for this response.
+      const cleanupMs = engine._bankCleanupDelayMs(irSamples / irRate);
       window.setTimeout = (fn, ms, ...a) => {
-        if (ms === 400 && armedAt === null) armedAt = performance.now();
+        if (ms === cleanupMs && armedAt === null) armedAt = performance.now();
         return realST(fn, ms, ...a);
       };
       engine.loadRaycastIR(ir);
       const tStart = performance.now();
       while (armedAt === null && performance.now() - tStart < 2000) await nextFrame();
       window.setTimeout = realST;
-      const target = (armedAt ?? performance.now()) + 400 - lead;
+      const target = (armedAt ?? performance.now()) + cleanupMs - lead;
       while (performance.now() < target) await sleep(1);
       engine.loadRaycastIR(ir);
-      for (let i = 0; i < 8; i++) await nextFrame();
-      await sleep(700); // let every cleanup timer run
+      for (let i = 0; i < 14; i++) await nextFrame();
+      await sleep(cleanupMs + 300); // let every cleanup timer run
       row.activeBankBufferLengths = engine.banks[engine.activeBank].convolvers.map((c) => (c.buffer ? c.buffer.length : 0));
       row.reverbIntact = row.activeBankBufferLengths.every((n) => n === irSamples);
     } catch (e) {

@@ -1382,29 +1382,36 @@ export function raycastCathedralReverb(cathedral, options = {}) {
     totalDecodePower += w2 * eW + d2Half * (eX + eY);
   }
 
+  //
+  // That scalar is right for one listening position only. Scaled like this at every position,
+  // the reverberation would be equally loud beside the pipes and at the far end of the nave.
+  // So a caller that moves the listener passes `options.outputGain`: the gain this function
+  // returned (`outputGain`) for the same building traced from its reference position (the
+  // organ bench). Every other position is then scaled by that one number and keeps the level
+  // the tracer found for it, louder or quieter than the bench.
   const avgDecodePower = totalDecodePower / numZones;
-  const normGain = avgDecodePower > 1e-18 ? Math.sqrt(1.0 / avgDecodePower) : 1.0;
+  const fixedGain = Number(options.outputGain);
+  const hasFixedGain = Number.isFinite(fixedGain) && fixedGain > 0;
+  let outputGain = hasFixedGain ? fixedGain : avgDecodePower > 1e-18 ? Math.sqrt(1.0 / avgDecodePower) : 1.0;
 
-  let peak = 0;
-  for (let z = 0; z < numZones; z++) {
-    for (let c = 0; c < 4; c++) {
-      const buf = zoneFoaIRs[z][c];
-      for (let i = 0; i < irSamples; i++) {
-        const v = buf[i] * normGain;
-        buf[i] = v;
-        const a = v < 0 ? -v : v;
-        if (a > peak) peak = a;
-      }
-    }
-  }
-
-  if (peak > 0.92) {
-    const scale = 0.92 / peak;
+  if (!hasFixedGain) {
+    let rawPeak = 0;
     for (let z = 0; z < numZones; z++) {
       for (let c = 0; c < 4; c++) {
         const buf = zoneFoaIRs[z][c];
-        for (let i = 0; i < irSamples; i++) buf[i] *= scale;
+        for (let i = 0; i < irSamples; i++) {
+          const a = buf[i] < 0 ? -buf[i] : buf[i];
+          if (a > rawPeak) rawPeak = a;
+        }
       }
+    }
+    if (rawPeak * outputGain > 0.92) outputGain = 0.92 / rawPeak;
+  }
+
+  for (let z = 0; z < numZones; z++) {
+    for (let c = 0; c < 4; c++) {
+      const buf = zoneFoaIRs[z][c];
+      for (let i = 0; i < irSamples; i++) buf[i] *= outputGain;
     }
   }
 
@@ -1431,6 +1438,8 @@ export function raycastCathedralReverb(cathedral, options = {}) {
     listenerPos: cathedral.listener.pos,
     bounds: cathedral.bounds,
     directDelayMs: Math.round(directDelayOffset * 1000 * 10) / 10,
+    outputGain,                       // what the impulse responses were multiplied by
+    rawDecodePower: avgDecodePower,   // their mean decoded power before that
     visualRays,
     listenerArrivals,
     metrics: {
