@@ -72,6 +72,17 @@ const SCORE_EVENT_DELAY_SEC = 0.12;
  */
 export const OUTPUT_TRIM_DB = -10.3;
 export const OUTPUT_TRIM = Math.pow(10, OUTPUT_TRIM_DB / 20);
+
+// For comparing by ear: "?balance=morning" in the address gives the direct sound as it was
+// before the tracer set its level (until 12:02 on 2026-12-09): every zone at one fixed gain,
+// falling off with distance in the panner (inverse law from 6 m, rolloff 0.75), not hidden by
+// anything, with the output trim that went with it (-12.6 dB then, 7.96 dB more of it now for
+// the lower zone buses). The reverberation, the synth and the rest of the app are the current ones.
+const MORNING_BALANCE = typeof location !== 'undefined'
+  && new URLSearchParams(location.search).get('balance') === 'morning';
+const MORNING_TRIM = Math.pow(10, (-12.6 + 7.96) / 20);
+const ACTIVE_TRIM = MORNING_BALANCE ? MORNING_TRIM : OUTPUT_TRIM;
+
 export const OUTPUT_LIMITER = { thresholdDb: -1.5, kneeDb: 0, ratio: 20, attackSec: 0.001, releaseSec: 1.0 };
 
 /**
@@ -257,7 +268,7 @@ export class OrganAudioEngine {
         if (!this.ctx) this.unlockSync();
 
         // Cache-bust worklet URL so browsers always load the latest anti-click worklet
-        await this.ctx.audioWorklet.addModule('./src/organ-worklet.js?v=7');
+        await this.ctx.audioWorklet.addModule('./src/organ-worklet.js?v=8');
         this.organNode = new AudioWorkletNode(this.ctx, 'cathedral-organ-processor', {
           numberOfInputs: 0,
           numberOfOutputs: 1,
@@ -325,6 +336,11 @@ export class OrganAudioEngine {
           panner.panningModel = 'equalpower';
           panner.distanceModel = 'inverse';
           panner.rolloffFactor = 0;
+          if (MORNING_BALANCE) {
+            panner.refDistance = 6.0;
+            panner.maxDistance = 120.0;
+            panner.rolloffFactor = 0.75;
+          }
           panner.coneInnerAngle = 360;
           panner.coneOuterAngle = 360;
           panner.coneOuterGain = 1;
@@ -465,7 +481,7 @@ export class OrganAudioEngine {
         this.compressor.connect(this.ctx.destination);
 
         this._applyMix();
-        this.masterGain.gain.value = this.masterVolume * OUTPUT_TRIM;
+        this.masterGain.gain.value = this.masterVolume * ACTIVE_TRIM;
 
         this.ready = true;
         this._applyListenerPose(true);
@@ -572,10 +588,10 @@ export class OrganAudioEngine {
     for (let z = 0; z < NUM_ZONES; z++) {
       const path = directPathEnergy(this.zones[z].pos, this.listenerPose.pos);
       const energy = path.energy * Math.exp(-DIRECT_AIR_ALPHA * path.dist);
-      const gain = this.directGain * DIRECT_BUS_MAKEUP * Math.sqrt(energy) * (this.directOcclusion[z] ?? 1);
+      const gain = MORNING_BALANCE ? 1 : this.directGain * DIRECT_BUS_MAKEUP * Math.sqrt(energy) * (this.directOcclusion[z] ?? 1);
       const param = this.zoneDirectGains[z].gain;
       const shelf = this.zoneDirectShelves[z]?.gain;
-      const trebleDb = Math.max(-24, Math.min(0, this.directTrebleDb[z] ?? 0));
+      const trebleDb = MORNING_BALANCE ? 0 : Math.max(-24, Math.min(0, this.directTrebleDb[z] ?? 0));
       if (immediate) {
         param.cancelScheduledValues(now);
         param.setValueAtTime(gain, now);
@@ -706,7 +722,7 @@ export class OrganAudioEngine {
     this.masterVolume = Math.max(0, Math.min(1.5, Number(val)));
     if (this.masterGain && this.ctx) {
       const now = this.ctx.currentTime;
-      this.masterGain.gain.setTargetAtTime(this.masterVolume * OUTPUT_TRIM, now, 0.025);
+      this.masterGain.gain.setTargetAtTime(this.masterVolume * ACTIVE_TRIM, now, 0.025);
     }
   }
 
