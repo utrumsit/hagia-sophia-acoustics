@@ -1,6 +1,6 @@
 # SOURCES — Hagia Sophia acoustic ray-tracing simulator
 
-Every `[Anchor]` below is cited inline in `research.md` (in this folder). License cautions in brief are collected in `LICENSE-NOTES.md` (in this folder).
+Drop-in for `docs/SOURCES.md`. Every `[Anchor]` below is cited inline in `research.md`.
 
 **Citation style.** `[Anchor]` — Author(s). Year. *Title.* Venue volume(issue):pages. DOI / URL. Then:
 - **Access:** what was actually opened on 2026-12-10 (America/Chicago), and how.
@@ -52,8 +52,11 @@ Sü Gül, Z.; Çalışkan, M.; Tavukçuoğlu, A.; Xiang, N. 2018. *Assessment of
 
 ### [Plachy2016]
 Plachý, J.; Musílek, J.; Podolka, L.; Karková, M. 2016. *Disorders of the Building and its Remediation – Hagia Sophia, Turkey the Most the Byzantine Building.* Procedia Engineering 161:2259–2264. DOI 10.1016/j.proeng.2016.08.825.
-- **Access:** **not opened.** The fetch (doi.org to Elsevier) returned an empty page that needs JavaScript. The dome-diameter figures of 31.24 and 30.86 m are known only as quoted by [Wikipedia-HS], which cites this paper.
-- **Used for:** the secondary dome-diameter check, flagged `[UNVERIFIED at source]`.
+- **Access:** **now opened.** Karl supplied the PDF: `src/plachy-2016.pdf` (6 PDF pages = printed 2259–2264). The earlier fetch had returned a JavaScript page.
+- **License / reuse:** CC BY-NC-ND 4.0 (p. 2259). Non-commercial use only, and no derivatives.
+- **What it says (checked):** "The main dome of the temple situated in the middle has a diameter of 32 m and extends up to 55.6 meters" (p. 2260). The dome "was is lifted about six meters at the central part" in the 558–62 rebuilding and "supplemented with 40 ribs" (p. 2261; repeated p. 2263).
+- **Correction:** **the paper does not contain 31.24 m or 30.86 m.** Those figures appear only in [Wikipedia-HS], which cites this paper for them. They should be treated as unsupported.
+- **Used for:** the secondary dome-diameter and height check in research.md §1.1 and §6.
 
 ### [Wikipedia-HS]
 "Hagia Sophia." English Wikipedia, wikitext fetched 2026-12-10. https://en.wikipedia.org/wiki/Hagia_Sophia
@@ -112,8 +115,18 @@ Weitze, C. A.; Rindel, J. H.; Christensen, C. L.; Gade, A. C. 2002. *The Acousti
 
 ### [PentchevaAbel2017]
 Pentcheva, B. V.; Abel, J. S. 2017. *Icons of Sound: Auralizing the Lost Voice of Hagia Sophia.* Speculum 92(S1):S336–S360. DOI 10.1086/693439 (open access per the journal page seen in search results). https://www.journals.uchicago.edu/doi/10.1086/693439
-- **Access:** **not opened.** The fetch got a 403 from journals.uchicago.edu (also from academia.edu); a second fetch timed out. Only search-engine excerpts were seen. The figures "12 s at 250–500 Hz, 10 s at 1 kHz, 8 s at 2 kHz" are as excerpted and are `[UNVERIFIED]` against the paper. Page numbers: [page unverified].
-- **License / reuse:** the journal page says "Open access"; the specific license was not seen.
+- **Access:** **now opened.** Karl supplied the PDF: `src/pentcheva-abel-2017.pdf` (25 PDF pages = printed S336–S360). Earlier attempts (403 from journals.uchicago.edu and academia.edu, then a timeout) are superseded.
+- **Page map (PDF → printed):** 1 = S336, 2 = S337, … 25 = S360.
+- **License / reuse:** CC BY-NC 4.0, printed on p. S336: "This work is licensed under a Creative Commons Attribution-NonCommercial 4.0 International License (CC BY-NC 4.0), which permits non-commercial reuse of the work with attribution." Commercial use goes to journalpermissions@press.uchicago.edu.
+- **What it says (checked):**
+  - Dome: the rebuilt dome (558–62) "rises 56.60 meters above the floor and has a maximum diameter of 31.87 meters" (p. S336).
+  - Volume: "The vast interior volume of the nave is 255,800 m3" (p. S337, citing Weitze et al.).
+  - RT: "It reaches a peak of 12 seconds at frequencies in the range 250–500 Hz, and it reduces to 10 and 8 seconds respectively for frequencies of 1 and 2 kHz" (p. S337). Footnote 9 cites Woszczyk's chapter in *Aural Architecture in Byzantium* (2017).
+  - Balloon pops: "recorded by Bissera Pentcheva in May and December 2010" (p. S341). On 7 May 2010 the balloon was under the southern periphery of the dome and Pentcheva stood six meters away with two omnidirectional microphones clipped in her hair above her ears. On 7 December 2010 the balloon was on a tripod under the dome, slightly to the south; two pops were recorded from the northwestern exedra at the back of the nave, next to the onyx vase (p. S341 fn. 18).
+  - Recovered IR (December 2010, listener about 30 m from the balloon): "almost 12 seconds" to decay to the threshold of audibility; large peak around 100 ms; wash building to a wide peak around 300 ms (p. S346).
+  - Spatial measurements: "In 2014–15 Turgut Ercetin recorded the acoustics of Hagia Sophia using sine sweeps driving loudspeakers as well as balloon pops. He used a pair of omnidirectional microphones and one A-format microphone" (pp. S342–S343).
+  - Live auralization at Bing: 2011 studio, then 1 February 2013 and 4 November 2016 (p. S336 fn. 3; p. S348). The 2013 rig had 15 performers (12 melody chanters and 3 ison chanters) with Countryman B2D microphones. Loudspeakers were around the perimeter, with twelve hung from the ceiling. For recording there were eight DPA room mics (p. S349). Four statistically independent, Bing-corrected Hagia Sophia IRs formed each melody chanter's wet cluster, placed using Ambisonics (pp. S349–S350).
+- **Used for:** the dome dimensions and RT comparison in research.md §1.1, §3.2 and §6, and the methodology in lost-voices-methodology.md.
 
 ### [IconsOfSound]
 Stanford CCRMA, Icons of Sound project. *Auralization.* https://ccrma.stanford.edu/wp/iconsofsound/auralizations/
@@ -182,3 +195,106 @@ Bibliographic details in this section are from memory and **were not verified**;
 - Kleinbauer, W. E.; Matthews, H.; White, A. 2004. *Hagia Sophia.* London: Scala. Listed on henrymatthews.com; not opened.
 - Fobelli, M. L. 2005. *Un tempio per Giustiniano: Santa Sofia di Costantinopoli e la Descrizione di Paolo Silenziario.* Rome: Viella. Not opened.
 - Atmospheric-attenuation standard (ISO 9613-1) for the air absorption at 4000 Hz and above: not consulted `[UNVERIFIED]`.
+
+## F. Lost Voices of Hagia Sophia methodology and chant tuning
+
+These sources are used by `lost-voices-methodology.md`. Local copies are in `lv/` unless noted.
+
+### [AbelWerner2017]
+Abel, J. S.; Werner, K. J. 2017. *Live Auralization of Cappella Romana at the Bing Concert Hall, Stanford University.* Chapter 10 (pp. 198–223) in Pentcheva, B. V. (ed.), *Aural Architecture in Byzantium: Music, Acoustics, and Liturgy.* Abingdon: Routledge.
+- **Access:** PDF read (`lv/aw2017.pdf`). PDF page n maps to printed page n + 181 (PDF 18 = p. 199).
+- **Content:** balloon-pop IR estimation; Memorial Church validation; 2011 headphone studio session (March 2011); 2013 Bing rig with 24 full-range loudspeakers and 6 subwoofers; "extended negotiations with the local museum authorities" (p. 207); recovered December 2010 IR, "roughly 11 seconds", listener "about 10 meters from the balloon" (pp. 208–209).
+- **License / reuse:** © Routledge / authors; no open license seen.
+
+### [RVA2017]
+Abel, J. S.; Canfield-Dafilou, E. K. 2017. *Recording in a Virtual Acoustic Environment.* AES 143rd Convention, New York, Convention Paper 9854.
+- **Access:** PDF read (`lv/rva2017.pdf`).
+- **Content:** hybrid recording with close mics for live loudspeaker auralization and room mics for natural sound; cancelling the loudspeaker-played virtual acoustics from the room-mic tracks.
+- **License / reuse:** AES, all rights reserved.
+
+### [CanfieldDafilou2021]
+Canfield-Dafilou, E. K. 2021. *Performing, Recording, and Producing Immersive Music in Virtual Acoustics.* PhD dissertation, Stanford University. http://purl.stanford.edu/tz043pz7136
+- **Access:** PDF read (`lv/diss.pdf`); chapter 3 covers Byzantine chant in Hagia Sophia. Printed page = PDF page − 13.
+- **Content:** 2013 vs 2016 Bing schemes; album recorded on the CCRMA Stage, stereo mixed at Perfect Record (Minneapolis), 5.1.4 mixed at Skywalker Sound (p. 54); low-level loudspeaker auralization during recording (pp. 55–56); the canceller was not used for the album (p. 56 fn. 7).
+- **License / reuse:** "© 2021 by Elliot Kermit Canfield-Dafilou. All Rights Reserved."
+
+### [M222slides]
+Canfield-Dafilou, E. K. *Lost Voices of Hagia Sophia: Recording and Production in Live Virtual Acoustics.* CCRMA Music 222 lecture slides.
+- **Access:** PDF read (`lv/m222.pdf`).
+- **Content:** "For recording: all speakers use statistically similar IRs"; "For production: spatial IRs are used"; directional IRs synthesized for the 5.1.4 mix; three live mixes; "Ison (drones) tune higher partials to resonances in the reverberation".
+- **License / reuse:** not stated.
+
+### [LV-booklet]
+Cappella Romana. 2019. *Lost Voices of Hagia Sophia: Medieval Byzantine Chant Sung in the Virtual Acoustics of Hagia Sophia.* 40-page album booklet.
+- **Access:** PDF read (`lv/booklet.pdf`). The PDF page equals the printed page.
+- **Content:** acoustics essay with IR features (direct path 10 ms, dome reflection near 300 ms) and tetramic direction-of-arrival maps (pp. 26–27); listening guide (p. 28); production credits and copyright lines (p. 38).
+- **License / reuse:** "Original recordings: ℗ & © 2019 Cappella Romana. All rights reserved."; "Booklet content and design: © 2019 by Cappella Romana, Inc. All rights reserved."
+
+### [CR-AlbumPage]
+Cappella Records. *Lost Voices of Hagia Sophia: Medieval Byzantine Chant* (product page). https://cappellarecords.com/recording/lost-voices-of-hagia-sophia-medieval-byzantine-chant/ and the Cappella Romana news post "Lost Voices of Hagia Sophia is Out TODAY!" (29 November 2019).
+- **Access:** read 2026-12-10 (local copies `lv/fcf33b.html`, `lv/372175.html`).
+- **Content:** release date 15 November 2019; CR-420; CD + Blu-ray with stereo, surround and Dolby Atmos; documentary film.
+- **License / reuse:** commercial recordings; all rights reserved.
+
+### [AbelEtAl2010]
+Abel, J. S.; Bryan, N. J.; Huang, P. P.; Kolar, M. A.; Pentcheva, B. V. 2010. *Estimating Room Impulse Responses from Recorded Balloon Pops.* AES 129th Convention, San Francisco.
+- **Access:** PDF read (`lv/balloon.pdf`).
+- **Content:** synthesizes an IR from the echo density (NED) and frequency-band energies estimated over the balloon-pop recording; validated informally against swept-sine IRs.
+- **License / reuse:** AES: "Reproduction of this paper … is not permitted without direct permission." The method can be re-implemented from the description.
+
+### [BryanAbel2010]
+Bryan, N. J.; Abel, J. S. 2010. *Methods for Extending Room Impulse Responses Beyond Their Noise Floor.* AES 129th Convention, San Francisco.
+- **Access:** PDF read (`lv/extend.pdf`).
+- **License / reuse:** AES, all rights reserved. The method can be re-implemented from the description.
+
+### [US10812902]
+Abel, J. S.; Callery, E. F.; Canfield-Dafilou, E. K. 2020. *System and method for augmenting an acoustic space.* US Patent 10,812,902 B1, granted 20 October 2020; assignee The Board of Trustees of the Leland Stanford Junior University; 16 claims.
+- **Access:** PDF read (`lv/patent1.pdf`).
+- **Content:** real-time auralization over loudspeakers with room microphones, whose outputs are processed by a canceller that removes the synthetic reverberation, which suppresses feedback.
+- **License / reuse:** patent rights are held by Stanford. A free re-release that uses the canceller approach should check the claims.
+
+### [Lingas2003]
+Lingas, A. 2003. *Performance Practice and the Politics of Transcribing Byzantine Chant.* Acta Musicae Byzantinae 6:56–76.
+- **Access:** PDF read (`lv/lingas2003.pdf`). Printed page = PDF page + 55.
+- **Content:** critiques the early MMB restorationism and Wellesz's claim that Byzantine music was diatonic before "Arabo-Turkish" influence (pp. 72, 74–75).
+- **License / reuse:** not stated.
+
+### [Lingas2019]
+Lingas, A. 2019. *Canonising Byzantine Chant as Greek Art Music.* In Tambakaki, P. et al. (eds), *Music, Language and Identity in Greece.* Abingdon: Routledge, pp. 31–53. Accepted version: https://openaccess.city.ac.uk/id/eprint/21530/
+- **Access:** PDF read (`lv/lingas_city.pdf`). Printed page = accepted-version page + 30.
+- **License / reuse:** City Research Online: personal research, study, educational or not-for-profit use with credit; otherwise copyright holder.
+
+### [BIR-booklet]
+Cappella Romana. 2007/08. *Byzantium in Rome: Medieval Byzantine Chant from Grottaferrata.* 2-CD booklet. https://cappellarecords.com/assets/uploads/2014/05/614511754620_booklet.pdf
+- **Access:** PDF read (`lv/bir_booklet.pdf`).
+- **Content:** "Performance Practice" note signed "—Alexander Lingas" (p. 9): "non-Western tunings, chromatic inflections … the absence of 'soft' chromatic modes". Editions: "© Ioannis Arvanitis" (p. 21).
+- **License / reuse:** all rights reserved.
+
+### [Boyer-site]
+*Byzantine Chant: The Received Tradition – A Lesson Book by John Michael Boyer.* https://byzchantlessonbook.com/
+- **Access:** read 2026-12-10 (`lv/boyer_site.html`), including seven sample-page images (`lv/boyer_p*.jpg`).
+- **Content:** author biography; book details (622 pages, ISBN 979-8-9859306-0-3, Cappella Romana Publications 2023). The soft-diatonic scale on printed p. 11 is 12, 10, 8, 12, 8, 10, 12 units. The hard-diatonic Grave Mode on printed p. 393 is a 12-12-6 tetrachord.
+- **License / reuse:** © Cappella Romana Publications; no open license.
+
+### [CR-BoyerAnnounce]
+Cappella Romana. 2023. *Announcing Byzantine Chant: The Received Tradition – A Lesson Book by John Michael Boyer.* https://cappellaromana.org/announcing-byzantine-chant-the-received-tradition-a-lesson-book-by-john-michael-boyer/ (18 January 2023).
+
+### [Boyer-Epic2026]
+*Byzantine Chant's Reforms and Revivals with John Michael Boyer – Epic Conversations* (Farya Faraji), YouTube, 13 July 2026. https://www.youtube.com/watch?v=vcskxtpFikU (also https://archive.org/details/byzantine-chants-reforms-and-revivals-with-john-michael-boyer-epic-conversations)
+- **Access:** the YouTube auto-generated transcript was read (local copy `lv/boyer_epic.txt`). Auto-captions garble names, e.g. "Yanis Vaniti" = Ioannis Arvanitis.
+- **Content:** Ottoman influence as two-way; Arvanitis's piece-by-piece use of hard chromatic vs Pythagorean intervals in medieval repertoire.
+
+### [Boyer-POB2025]
+*The Mystery of Greek Orthodox Chant: an interview with Byzantine chant expert John Michael Boyer.* The Pursuit of Beauty podcast (Matthew Wilkinson), 17 March 2025. https://www.youtube.com/watch?v=GwUOAcZJNi4
+- **Access:** the YouTube auto-generated transcript was read (local copy `lv/boyer_pob.txt`).
+- **Content:** soft-diatonic third and seventh "ever so slightly low"; "fantastic soft chromatic tuning system"; the Eastern sound "associated with the … Turkish yoke".
+
+### [Skoulios2012]
+Skoulios, M. 2012. *Modern Theory and Notation of Byzantine Chanting Tradition: A Near-Eastern Musicological Perspective.* NEMO-Online 1(1):15–34. Copy: https://archive.org/download/2011_20200816/SKOULIOS-MODERN%20THEORY%20AND%20NOTATION%20OF%20BYZANTINE%20CHANTING%20TRADITION.pdf
+- **Access:** PDF read (`lv/skoulios.pdf`); tables read from page images.
+- **Content:** Chrysanthos's 68-part octave vs the Patriarchal committee's 36-part octave and the modern 72-part octave (p. 18); Table 5, interval ratios in three arithmetic systems (p. 20); Tables 6a–6c, mild-diatonic and chromatic tetrachords in tmimata (p. 21).
+- **License / reuse:** no license found.
+
+### [Delviniotis2008]
+Delviniotis, D.; Kouroupetroglou, G.; Theodoridis, S. 2008. *Acoustic analysis of musical intervals in modern Byzantine Chant scales.* JASA 124(4):EL262–EL269. DOI 10.1121/1.2968299.
+- **Access:** **not opened** (ResearchGate 403; Unpaywall: not open access). Only search excerpts were seen, e.g. "a 72-tone equal temperament system, with steps named 'moria,' each representing a frequency ratio of 2^(1/72)". `[UNVERIFIED at source]`

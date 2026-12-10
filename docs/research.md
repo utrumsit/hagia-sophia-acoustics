@@ -35,9 +35,11 @@ Prepared 2026-12-10 (America/Chicago) as read-only web research. Citations are `
 |---|---|---|---|---|
 | Interior length × width (excl. narthex and apse) | 73.50 m × 69.50 m | measured (modern survey; Sü Gül quotes it from the architectural literature, original survey not identified) | [SuGul2019JASA] p. 2704 | The paper's Table I model has V = 145020 m³ and surface S = 38579 m² (p. 2706). |
 | Dome diameter | 31.25 m (one axis) × 32.80 m (other) | measured, as above | [SuGul2019JASA] p. 2704 | Elliptical because of the repairs. |
-| Dome diameter, alternate | 31.24 m and 30.86 m | measured, **unverified at source** | [Wikipedia-HS], citing [Plachy2016] (not opened) | Differs from the Sü Gül pair by up to 1.94 m (32.80 vs 30.86), well beyond survey error → see §6 discrepancies. |
+| Dome diameter, alternate | "a diameter of 32 m" | secondary, rounded | [Plachy2016] p. 2260 | Now checked at the source. **[Plachy2016] does not contain 31.24 m or 30.86 m**; those two figures appear only in [Wikipedia-HS], which cites [Plachy2016] for them. They are unverified and not supported by that source. |
+| Dome diameter, alternate | "a maximum diameter of 31.87 meters" | secondary | [PentchevaAbel2017] p. S336 (fn. 4 cites Müller-Wiener 1977, Taylor 1996, Kato et al. 1992) | Close to the larger Sü Gül axis (32.80 m). |
 | Crown height above floor | 55 m | measured (as above) | [SuGul2019JASA] p. 2704 | |
-| Crown height, alternate | 55.6 m | measured, secondary | [Wikipedia-HS] | A 0.6 m difference; the datum (marble floor vs. other) is not stated by either source. |
+| Crown height, alternate | 55.6 m | secondary | [Wikipedia-HS]; also [Plachy2016] p. 2260 ("extends up to 55.6 meters") | A 0.6 m difference from Sü Gül; the datum is not stated by either source. |
+| Crown height, alternate | "It rises 56.60 meters above the floor" | secondary | [PentchevaAbel2017] p. S336 | 1.6 m above Sü Gül's 55 m. The sentence says "this space", so it may mean the whole nave height under the dome. The datum is not stated. |
 | DTU parametric model (museum / mosque state) | dome diameter ≈ 31.2 m; crown ≈ 54.8 m; interior ≈ 74.7 m × 68.2 m | estimated [I] | [DTU-ODEON-Model] (`.Par` constants R=16.3, H=42.8, H1=23.6, L1=39, W=35.6 in drawing units; the script's own `Unit 0.95737` line gives metres per drawing unit) | My reading of a script whose axes and origin I could not fully resolve. It agrees with Sü Gül within 2%, which is the only reason I include it. |
 
 ### 1.2 Structure (what a simulator must model)
@@ -145,7 +147,7 @@ Using [SuGul2019JASA] Table I (V = 145020 m³, S = 38579 m²):
 | ODEON/DTU page for the model ([DTU-ODEON-Model]) | Parametric model, material files and anechoic Alleluia recordings | Downloadable (about 123 MB zip) | Recordings CC BY-NC-SA 4.0; geometry unstated |
 | [SuGul2015Thesis] | Table 5.2 (pp. 123–124): INR and T30 in 8 octave bands for 11 source-receiver pairs, 3 excitations. Fig. 6.19 (p. 203): band averages of DTU-2000, UNIFE-2000 and ODTÜ-2014 | Numbers in print; no IRs found | Not stated (`[UNVERIFIED]`) |
 | [SuGul2019JASA], [SuGul2021JASA], [SuGul2019Acoustics] | DEM and ray-tracing models, coupling analysis, calibration tables (Table I, III, II) | Numbers in print; no models or IRs found | © ASA; MDPI is CC BY 4.0 |
-| [PentchevaAbel2017] and [IconsOfSound] | Balloon-pop IRs under the dome (2010), tetrahedral measurements along ambo to apse and in the narthex | **No IR download link found** on the pages I read; the paper itself was not opened | Not stated |
+| [PentchevaAbel2017] and [IconsOfSound] | Balloon-pop IRs under the dome (2010), tetrahedral measurements along ambo to apse and in the narthex | **No IR download link found** on the pages I read. The paper is now open (PDF saved in `src/`) | [PentchevaAbel2017] is CC BY-NC 4.0 (p. S336), non-commercial only |
 | [LopezLezcano2013] | The live-auralization system (Bing Concert Hall) | Describes software only | n/a |
 
 ### 3.2 T30 targets (measured) for validating the simulator
@@ -163,7 +165,7 @@ Octave-band T30 in seconds, building in its museum state (empty, marble floor, n
 Additional measured or simulated points:
 - Table 5.2, e-sweep means at 63 Hz and 8000 Hz (computed [I]): 8.14 s and 2.72 s.
 - Weitze et al.: empty-church T30 reaches **11.2 s at 250 Hz** (text; the curve is in Fig. 11) [Weitze2002] (estimated, ODEON simulation).
-- Pentcheva & Abel report roughly 12 s at 250–500 Hz, 10 s at 1 kHz and 8 s at 2 kHz. **I could only see this as a search excerpt, so it is `[UNVERIFIED]`.** These exceed the 2000-survey values by about 1.2 s at 250–500 Hz and 0.4 s at 2 kHz. [PentchevaAbel2017]
+- Pentcheva & Abel write: "It reaches a peak of 12 seconds at frequencies in the range 250–500 Hz, and it reduces to 10 and 8 seconds respectively for frequencies of 1 and 2 kHz." [PentchevaAbel2017] p. S337. **Now verified at the source** (the earlier search excerpt was correct). The footnote for this sentence cites Woszczyk (in Pentcheva, ed., *Aural Architecture in Byzantium*, 2017, pp. 176–197), so these are not the Stanford team's own measurements. The same page says the reverberation "remains uniform ... from 200 Hz–2,000 Hz (Fig. 2)". Later, describing a December 2010 balloon-pop IR recorded about 30 m from the balloon, they say "it takes almost 12 seconds for the impulse response to decay from a comfortable listening level to the threshold of human audibility (approximately 60dB below conversation level)" (p. S346). That is a descriptive figure, not an octave-band T30. The S337 figures exceed the 2000-survey values by about 1.2 s at 250–500 Hz and 0.4 s at 2 kHz.
 - Sü Gül's summary: low and mid frequency T30 averages are "around 9 s" and high-frequency averages are "around 5 s" [SuGul2019Acoustics] (section 5.1, page unverified).
 - Sü Gül 2021 Table II gives single-slope decay times (field / ray tracing / DEM) of 7.90 / 7.90 / 8.01 s at 1 kHz and 9.60 / 9.90 / 9.80 s at 250 Hz for source S1 and receiver P171 [SuGul2021JASA] p. 325.
 
@@ -176,6 +178,14 @@ Additional measured or simulated points:
 **IR timing landmarks (measured).** Direct sound at about 10 ms; first reflection from the main dome near 300 ms; source at the ambo, listener under the dome edge [IconsOfSound].
 
 ---
+
+### 3.3 Stanford / Cappella Romana "Lost Voices" methodology
+
+How the Stanford Icons of Sound team and Cappella Romana captured, processed and used Hagia Sophia IRs, for the Bing live auralizations and the 2019 album, is covered in a separate file: [lost-voices-methodology.md](lost-voices-methodology.md). It includes:
+- a "Reuse and licensing" section;
+- a section on tuning and intervals with Lingas and Boyer.
+
+New sources for that file are in SOURCES.md section F.
 
 ## 4. Liturgical positions
 
@@ -247,9 +257,9 @@ Parameters, each traceable to the sections above. Use them as a starting point, 
 
 **Discrepancies (unresolved)**
 1. Model volume: 255800 m³ ([Weitze2002] Table 1), 145020 m³ ([SuGul2019JASA] Table I, p. 2706), about 150000 m³ (the 2019 Acoustics paper, `[page unverified]`), about 200000 m³ (the thesis, `[page unverified]`). The 2019 JASA figure covers a simplified multi-domain model of the main space; the others may include more of the sub-spaces. I could not reconcile them.
-2. Dome diameter: 31.25 × 32.80 m ([SuGul2019JASA]) vs 31.24 and 30.86 m ([Wikipedia-HS] citing [Plachy2016], not opened).
-3. Crown height: 55 m vs 55.6 m vs "almost 57 m" (a Pentcheva figure I saw only in a search excerpt, `[UNVERIFIED]`). Different datums are likely.
-4. T30: [PentchevaAbel2017] excerpt (≈ 12 s at 250–500 Hz) vs 10.6–10.8 s in the DTU and UNIFE 2000 surveys.
+2. Dome diameter: 31.25 × 32.80 m ([SuGul2019JASA]) vs 31.24 and 30.86 m ([Wikipedia-HS] citing [Plachy2016]). **Checked: [Plachy2016] p. 2260 gives only "a diameter of 32 m"**, so Wikipedia's two figures are not supported by the source it cites. [PentchevaAbel2017] p. S336 gives "a maximum diameter of 31.87 meters". A 32 m rounded value is consistent with all of these.
+3. Crown height: 55 m ([SuGul2019JASA]) vs 55.6 m ([Wikipedia-HS], [Plachy2016] p. 2260) vs 56.60 m above the floor ([PentchevaAbel2017] p. S336; now checked, replacing the earlier "almost 57 m" from a search excerpt). Different datums are likely.
+4. T30: [PentchevaAbel2017] p. S337 (12 s at 250–500 Hz, citing Woszczyk) vs 10.6–10.8 s in the DTU and UNIFE 2000 surveys. Volume: [PentchevaAbel2017] p. S337 gives 255,800 m³, the same figure as [Weitze2002], which it cites.
 5. The 2014 band means in Fig. 6.19 (8.4 at 125 Hz, 4.1 at 4000 Hz) differ from my e-sweep means of Table 5.2 (8.72 and 4.48). I do not know how Fig. 6.19 was averaged.
 6. Floor re-laying date (558 vs 1346): see §1.3.
 
@@ -259,6 +269,6 @@ Parameters, each traceable to the sections above. Use them as a starting point, 
 - Coordinates for the exedrae, apse and metatorion: needs a measurement from the Van Nice plate or the 1:140 SVG.
 - Any 6th-century material absorption data (tesserae, mortar, silver).
 - Downloadable IRs from the 2010 balloon-pop measurements or the CAHRISMA 2000 survey.
-- Full text of [PentchevaAbel2017] (fetch got a 403), [Plachy2016] (JavaScript page), Mathews, Mainstone, Xydis, Fobelli and the full Paul translation.
+- Mathews, Mainstone, Xydis, Fobelli and the full Paul translation.
 
 **Items outside this brief that were not examined**: per-source directivity of the chant voices; occupancy numbers for 562.
