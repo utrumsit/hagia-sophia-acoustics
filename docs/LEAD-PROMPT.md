@@ -109,3 +109,10 @@ A browser floor plan where I click to place voices and the listener, then play.
 
 ## Done for this round
 Phases 1-5 work: I can drop in two .wav files at the left and right choir positions, pick a listener spot, and get a stereo .wav that sounds plausibly like the Great Church, with the reverberation time checked against the 2000 measured figures and every tuning change written down.
+
+## Phase 5b: Live monitoring (after phase 5 passes)
+Karl wants to chant (e.g. "O Lord, save thy people" in Tone 1) into a microphone and hear Hagia Sophia's reverb on his own voice in real time, through headphones.
+- Browser page using Web Audio: getUserMedia mic input, then real-time convolution with the impulse response for a chosen position, then stereo headphone output.
+- The default case is source = listener (m = m: the singer hears himself), but allow a different listener position too.
+- Turn off the browser's echo cancellation, noise suppression and auto gain on the mic input. Keep latency as low as possible, and warn the user to use wired headphones (speakers feed back; Bluetooth adds lag).
+- The impulse responses are long (10+ s), so check CPU use and stability. Offer a dry/wet mix slider and an input level meter.
