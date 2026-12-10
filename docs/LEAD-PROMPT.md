@@ -116,3 +116,11 @@ Karl wants to chant (e.g. "O Lord, save thy people" in Tone 1) into a microphone
 - The default case is source = listener (m = m: the singer hears himself), but allow a different listener position too.
 - Turn off the browser's echo cancellation, noise suppression and auto gain on the mic input. Keep latency as low as possible, and warn the user to use wired headphones (speakers feed back; Bluetooth adds lag).
 - The impulse responses are long (10+ s), so check CPU use and stability. Offer a dry/wet mix slider and an input level meter.
+
+## Design notes agreed with Karl (via Columbo, Dec 10)
+- Validation target: measured 2000 T30 is about 10.7 s at 250-500 Hz (DTU/UNIFE). Stanford balloon-pop figures (Pentcheva & Abel 2017, p. S337) are about 12 s at 250-500 Hz, 10 s at 1 kHz and 8 s at 2 kHz, but are not defined T30. Treat 10-12 s at low-mid as the target band; the 2000 T30 stays primary. Tune the ray tracer, not Sabine/Eyring (which come out 1-3 s short).
+- Two presets: (a) "Empty building": bare marble and hard surfaces, validated against the measurements. (b) "Full 6th-century liturgy": congregation, hangings, altar textiles; unvalidated, labeled as an estimate in the UI and output (a full crowd may drop RT by several seconds).
+- Reconstruct the original gold/glass mosaics in place of today's plaster: hard, low absorption (like glazed tile or marble), with higher high-frequency scattering from the uneven tilt of the tesserae. Expect a small treble lift.
+- Crown height conflict: 55 m, 55.6 m (Plachy 2016 p. 2260), 56.60 m (Pentcheva & Abel p. S336). Pick one, document it, and make it a parameter. The Wikipedia dome figures 31.24/30.86 m are unsupported.
+- Byzantine chant tuning is low priority for now (see docs/research files if needed).
+- Licenses: Pentcheva & Abel is CC BY-NC 4.0 and Plachy CC BY-NC-ND 4.0; cite them, don't commit the PDFs. Stanford patent US 10812902 B1 covers live auralization with a reverb canceller. Plain convolution is fine for this personal project, but note it before any commercial use.
