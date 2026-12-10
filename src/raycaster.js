@@ -77,14 +77,14 @@ export function sourceDirectivity(dirZ) {
  * Energy of the direct sound from a pipe zone at a listening position, in free field: before
  * air absorption and before anything stands in the way.
  */
-export function directPathEnergy(sourcePos, listenerPos) {
+export function directPathEnergy(sourcePos, listenerPos, directivityFn = sourceDirectivity) {
   const dx = listenerPos[0] - sourcePos[0];
   const dy = listenerPos[1] - sourcePos[1];
   const dz = listenerPos[2] - sourcePos[2];
   const dist = Math.max(0.25, Math.hypot(dx, dy, dz));
   return {
     dist,
-    energy: sourceDirectivity(dz / dist) / (4.0 * Math.PI * Math.max(2.0, dist * dist)),
+    energy: directivityFn(dz / dist) / (4.0 * Math.PI * Math.max(2.0, dist * dist)),
   };
 }
 
@@ -770,6 +770,40 @@ export function evaluateFoaStereoDecodePower(foaChannels, yawRad = Math.PI) {
   return { powerL, powerR, avgPower: 0.5 * (powerL + powerR) };
 }
 
+/**
+ * Headphone stereo for one first-order ambisonic response.
+ * Same gains as evaluateFoaStereoDecodePower. Yaw 0 faces +Z (east).
+ * The up channel is not used; the organ decoder is horizontal too.
+ */
+export function decodeFoaToStereo(foaChannels, yawRad = 0) {
+  const [wCh, xCh, yCh] = foaChannels;
+  const n = wCh.length;
+  const left = new Float32Array(n);
+  const right = new Float32Array(n);
+  const fwdX = Math.sin(yawRad);
+  const fwdZ = Math.cos(yawRad);
+  const rightX = -Math.cos(yawRad);
+  const rightZ = Math.sin(yawRad);
+  const sinA = Math.sin(FOA_EAR_AZIMUTH_RAD);
+  const cosA = Math.cos(FOA_EAR_AZIMUTH_RAD);
+  const dirLx = -sinA * rightX + cosA * fwdX;
+  const dirLz = -sinA * rightZ + cosA * fwdZ;
+  const dirRx = sinA * rightX + cosA * fwdX;
+  const dirRz = sinA * rightZ + cosA * fwdZ;
+  const gXL = FOA_DIR_GAIN * dirLz;
+  const gYL = FOA_DIR_GAIN * dirLx;
+  const gXR = FOA_DIR_GAIN * dirRz;
+  const gYR = FOA_DIR_GAIN * dirRx;
+  for (let i = 0; i < n; i++) {
+    const w = wCh[i];
+    const x = xCh[i];
+    const y = yCh[i];
+    left[i] = FOA_W_GAIN * w + gXL * x + gYL * y;
+    right[i] = FOA_W_GAIN * w + gXR * x + gYR * y;
+  }
+  return { left, right };
+}
+
 function generateZoneCarriers(seed, zIdx, irSamples, sampleRate, whiteW, whiteX, whiteY, whiteZ) {
   const silentSamples = Math.min(irSamples, Math.floor(0.006 * sampleRate));
   const buildEndSamples = Math.min(irSamples, Math.floor(0.036 * sampleRate));
@@ -936,16 +970,20 @@ export function raycastCathedralReverb(cathedral, options = {}) {
   const tStart = performance.now();
 
   const sampleRate = options.sampleRate || 48000;
-  const numRays = Math.max(1000, Math.min(15000, options.numRays || 3500));
-  const maxBounces = Math.max(16, Math.min(200, options.maxBounces || 150));
-  const maxDuration = Math.max(2.0, Math.min(10.5, options.maxDuration || 8.5));
+  const numRays = Math.max(1000, Math.min(60000, options.numRays || 3500));
+  const maxBounces = Math.max(16, Math.min(500, options.maxBounces || 150));
+  // The organ asks for 8.5 s and never hits the ceiling. A church whose
+  // measured T30 is about 11 s needs a longer response to see the -35 dB
+  // point, so the ceiling is 24 s. The default stays 8.5 s.
+  const maxDuration = Math.max(2.0, Math.min(24, options.maxDuration || 8.5));
+  const omni = options.emission === 'omni';
   const damping = cathedral.params.damping ?? 1.0;
   const scatteringMult = cathedral.params.scattering ?? 1.0;
   const AIR_POWER_ALPHA = cathedral.params.furnish?.dryAir ? DRY_AIR_POWER_ALPHA : MILD_AIR_POWER_ALPHA;
   const seed = options.seed ?? 1337;
 
   const zones =
-    cathedral.zones && cathedral.zones.length === 5
+    cathedral.zones && cathedral.zones.length >= 1
       ? cathedral.zones
       : [
           { id: 'pedal_left', index: 0, pos: [-5.2, 10.2, 4.4], label: 'Pedal Left Tower' },
@@ -967,7 +1005,9 @@ export function raycastCathedralReverb(cathedral, options = {}) {
   for (let i = 0; i < triCount; i++) {
     const matKey = cathedral.triangles[i].matKey || 'limestone';
     triMatKeys[i] = matKey;
-    const mat = MATERIALS[matKey] || MATERIALS.limestone;
+    const library = cathedral.materials || MATERIALS;
+    const mat = library[matKey] || MATERIALS[matKey];
+    if (!mat) throw new Error(`Unknown acoustic material "${matKey}"`);
     for (let b = 0; b < NUM_BANDS; b++) {
       const alpha = Math.max(0.005, Math.min(0.95, mat.absorption[b] * damping));
       triRefl[i * NUM_BANDS + b] = 1.0 - alpha;
@@ -1048,7 +1088,11 @@ export function raycastCathedralReverb(cathedral, options = {}) {
 
       // The same radiation pattern as the rays below, so direct and reflected sound add up to
       // one source. (Until 2026-12-09 this was an even sphere while the rays went forwards.)
-      const freeField = directPathEnergy(zone.pos, cathedral.listener.pos).energy;
+      const freeField = directPathEnergy(
+        zone.pos,
+        cathedral.listener.pos,
+        omni ? () => 1 : sourceDirectivity,
+      ).energy;
       let eDirectSum = 0;
       for (let b = 0; b < NUM_BANDS; b++) {
         const air = Math.exp(-AIR_POWER_ALPHA[b] * safeDist);
@@ -1092,9 +1136,10 @@ export function raycastCathedralReverb(cathedral, options = {}) {
 
     // Step 1b: Monte Carlo Acoustic Ray Tracing from this pipe zone
     // Spread origins gently over the real physical pipe chest footprint
-    const spreadX = zIdx === 2 ? 1.5 : 1.1;
-    const spreadY = zIdx === 0 || zIdx === 4 ? 1.8 : 1.3;
-    const spreadZ = 0.25;
+    const sp = zone.spread;
+    const spreadX = sp ? sp[0] : zIdx === 2 ? 1.5 : 1.1;
+    const spreadY = sp ? sp[1] : zIdx === 0 || zIdx === 4 ? 1.8 : 1.3;
+    const spreadZ = sp ? sp[2] : 0.25;
     let zoneVisualCount = 0;
     const visualStride = Math.max(1, Math.floor(raysPerZone / maxVisualPerZone));
 
@@ -1112,7 +1157,7 @@ export function raycastCathedralReverb(cathedral, options = {}) {
       let dy = yDir;
       let dz = Math.sin(theta) * rad;
 
-      if (dz < EMIT_BEHIND) dz = Math.abs(dz) * EMIT_SQUASH; // see sourceDirectivity()
+      if (!omni && dz < EMIT_BEHIND) dz = Math.abs(dz) * EMIT_SQUASH; // see sourceDirectivity()
       const dNorm = 1.0 / Math.hypot(dx, dy, dz);
       dx *= dNorm; dy *= dNorm; dz *= dNorm;
 
@@ -1393,13 +1438,24 @@ export function raycastCathedralReverb(cathedral, options = {}) {
     1.8,
     ...reflectionRt60.map((rt) => (Number.isFinite(rt) ? rt : 0))
   );
-  const irDuration = Math.min(maxDuration, Math.max(2.2, maxBandRt60 * 1.15));
+  let irDuration = Math.min(maxDuration, Math.max(2.2, maxBandRt60 * 1.15));
+  if (Number.isFinite(options.irSeconds) && options.irSeconds > 0) {
+    irDuration = Math.min(maxDuration, options.irSeconds);
+  }
   const irSamples = Math.floor(irDuration * sampleRate);
   const irBins = Math.min(numBins, Math.ceil(irDuration / binSec));
 
   // Pre-delay aligned to nearest direct arrival so organ keys feel crisp and responsive
   // while preserving inter-zone arrival offsets and exact room early reflections
-  const directDelayOffset = Number.isFinite(minArrivalTime) ? Math.max(0, minArrivalTime - 0.002) : 0;
+  // The organ trims the response so the first arrival sits at the start of
+  // the buffer (the dry sound is played separately, on a delay). An offline
+  // mix of several singers needs every response on one clock, so
+  // keepAbsoluteTime leaves t = 0 at the moment the sound is emitted.
+  const directDelayOffset = options.keepAbsoluteTime
+    ? 0
+    : Number.isFinite(minArrivalTime)
+      ? Math.max(0, minArrivalTime - 0.002)
+      : 0;
   const directBin = Math.floor(directDelayOffset / binSec);
 
   // --- Step 3: Synthesize 5 x 4-Channel First-Order Ambisonics (W, X, Y, Z) IRs ---
@@ -1554,8 +1610,14 @@ export function raycastCathedralReverb(cathedral, options = {}) {
     // Click-free 4ms fade-in & 180ms cosine-squared fade-out across all 4 FOA channels
     for (let ch = 0; ch < 4; ch++) {
       const buf = zoneFoaIRs[zIdx][ch];
-      for (let i = 0; i < fadeInSamples; i++) {
-        buf[i] *= i / fadeInSamples;
+      // The 4 ms fade exists so an organ buffer that starts on the direct
+      // sound does not click. With absolute time the start of the buffer
+      // is silence before the direct sound, and fading it would eat a
+      // singer who is standing close.
+      if (!options.keepAbsoluteTime) {
+        for (let i = 0; i < fadeInSamples; i++) {
+          buf[i] *= i / fadeInSamples;
+        }
       }
       const tailStart = irSamples - fadeOutSamples;
       for (let i = 0; i < fadeOutSamples; i++) {
@@ -1595,9 +1657,19 @@ export function raycastCathedralReverb(cathedral, options = {}) {
   const avgDecodePower = totalDecodePower / numZones;
   const fixedGain = Number(options.outputGain);
   const hasFixedGain = Number.isFinite(fixedGain) && fixedGain > 0;
-  let outputGain = hasFixedGain ? fixedGain : avgDecodePower > 1e-18 ? Math.sqrt(1.0 / avgDecodePower) : 1.0;
+  // preserveLevel skips the 0 dB normalisation. Several singers in one mix
+  // must keep the loudness the path length gave them. The organ does not
+  // set this flag, so its gain is unchanged.
+  const preserveLevel = options.preserveLevel === true;
+  let outputGain = preserveLevel
+    ? 1
+    : hasFixedGain
+      ? fixedGain
+      : avgDecodePower > 1e-18
+        ? Math.sqrt(1.0 / avgDecodePower)
+        : 1.0;
 
-  if (!hasFixedGain) {
+  if (!hasFixedGain && !preserveLevel) {
     let rawPeak = 0;
     for (let z = 0; z < numZones; z++) {
       for (let c = 0; c < 4; c++) {
@@ -1641,6 +1713,8 @@ export function raycastCathedralReverb(cathedral, options = {}) {
     listenerPos: cathedral.listener.pos,
     bounds: cathedral.bounds,
     directDelayMs: Math.round(directDelayOffset * 1000 * 10) / 10,
+    directDelayOffset,
+    directTimes: Array.from(directTimes),
     // Energy that reaches the listener per zone and octave band, for a source of unit power:
     // the direct path, and everything that arrives by way of the walls.
     bandEnergies: {

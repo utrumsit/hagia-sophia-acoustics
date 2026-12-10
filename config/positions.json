@@ -1,0 +1,93 @@
+{
+  "frame": "Liturgical metres. Origin at the dome centre on the floor. +east is toward the apse, +north is to the left of someone facing east, +up is up. The ray tracer stores the same point as [north, up, east]. Mouths are about 1.5 m, ears about 1.2 m, unless a note says otherwise.",
+  "positions": {
+    "ambo": {
+      "east": 7.0,
+      "north": 0.0,
+      "up": 1.5,
+      "kind": "source",
+      "confidence": "reconstructed",
+      "source": "[Majeska1978] p. 308, via docs/research.md §4.2. West end of the ambo-solea, about 7.0 m east of the dome centre. The 1.5 m height is the standing-mouth estimate in §4.2, not a surveyed mouth."
+    },
+    "solea_right": {
+      "east": 15.0,
+      "north": -3.5,
+      "up": 1.5,
+      "kind": "source",
+      "confidence": "estimated",
+      "source": "Low confidence. The solea runs from the ambo at east 7.0 to the chancel barrier at about 22.8 ([Majeska1978] p. 308; 7.0 + 15.8). It is 2.40 m wide. Right, facing the apse, is south, so north is negative. 3.5 m is just outside that width. The easting is the middle of the solea, not a measured mark."
+    },
+    "solea_left": {
+      "east": 15.0,
+      "north": 3.5,
+      "up": 1.5,
+      "kind": "source",
+      "confidence": "estimated",
+      "source": "Low confidence. Mirror of solea_right, on the north side of the solea. Left when facing the apse is the lampadarios' side."
+    },
+    "right_conch": {
+      "east": 23.5,
+      "north": -10.5,
+      "up": 1.5,
+      "kind": "source",
+      "confidence": "estimated",
+      "source": "Low confidence. Paul puts the singers in the two eastern conches. The zone in research.md §4.2 is east +17 to +30, north about −6 to −15. This point is the middle of that box. The conches are not separate rooms in the mesh yet."
+    },
+    "left_conch": {
+      "east": 23.5,
+      "north": 10.5,
+      "up": 1.5,
+      "kind": "source",
+      "confidence": "estimated",
+      "source": "Low confidence. Mirror of right_conch. Same caveat: the zone is from Paul, the coordinates are the researcher's estimate."
+    },
+    "bema": {
+      "east": 27.0,
+      "north": 0.0,
+      "up": 1.5,
+      "kind": "source",
+      "confidence": "estimated",
+      "source": "Low confidence. East of the chancel barrier (about 22.8) and west of the apse opening (36.75). Paul describes the bema in front of the apse; this point is a guess inside that description. Use this for the altar as well until a plan measurement exists."
+    },
+    "narthex": {
+      "east": -41.0,
+      "north": 0.0,
+      "up": 1.5,
+      "kind": "either",
+      "confidence": "estimated",
+      "source": "Low confidence. The naos west wall is at −36.75 (half of the measured 73.50 m). Narthex depth is estimated at 8 m, so the room runs about −36.75 to −44.75. −41 is the middle of that estimate, close to the researcher's −37 to −45."
+    },
+    "south_gallery": {
+      "east": 0.0,
+      "north": -25.6,
+      "up": 14.6,
+      "kind": "listener",
+      "confidence": "estimated",
+      "source": "Low confidence. South aisle, middle of its width. Gallery floor is the estimated 13.4 m (an unverified reading of a DTU script constant; see research.md §4.2). Ears are 1.2 m above that floor. The real gallery height has not been measured for this model."
+    },
+    "nave_center": {
+      "east": 0.0,
+      "north": 0.0,
+      "up": 1.2,
+      "kind": "listener",
+      "confidence": "estimated",
+      "source": "Under the dome centre. The height is the receiver plane Sü Gül used (1.20 m, [SuGul2021JASA] p. 324), not a 6th-century fact."
+    },
+    "near_ambo": {
+      "east": 7.0,
+      "north": 3.43,
+      "up": 1.5,
+      "kind": "listener",
+      "confidence": "estimated",
+      "source": "Built so the straight-line distance to the ambo is 3.43 m, which is 10 ms at 343 m/s. [IconsOfSound] measured about 10 ms of direct sound and a first dome reflection near 300 ms, source at the ambo, listener under the dome. The 10 ms fixes the distance; it does not say which direction. This point is still under the dome. It is not a surveyed mark."
+    },
+    "metatorion": {
+      "east": 19.0,
+      "north": -25.0,
+      "up": 1.5,
+      "kind": "listener",
+      "confidence": "estimated",
+      "source": "Low confidence. Paul puts an imperial enclosure in the south aisle. The researcher's box is east +8 to +30, north −16 to −35 (research.md §4.2). This is the middle of that box. Not a measured coordinate."
+    }
+  }
+}
