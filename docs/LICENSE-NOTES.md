@@ -1,6 +1,6 @@
 # License and reuse notes
 
-This repo is a private copy of Verne's Grand Chœur (MIT). The raw downloads and OCR text that Columbo gathered while researching (PDFs, HTML, the ODEON/DTU model archive) are deliberately **not** in this repo. Only the two written summaries are: `docs/research.md` and `docs/SOURCES.md`, which cite the sources.
+This repo is Karl's working copy of Verne's Grand Chœur (MIT). It is not the grandchoeur.com repository. The raw downloads and OCR text that Columbo gathered while researching (PDFs, HTML, the ODEON/DTU model archive) are deliberately **not** in this repo. Only the two written summaries are: `docs/research.md` and `docs/SOURCES.md`, which cite the sources.
 
 ## Cautions for anything we add later
 

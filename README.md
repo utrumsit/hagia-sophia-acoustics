@@ -64,4 +64,4 @@ Three.js, the fonts, and the MIDI sequences carry their own licences, named in t
 
 ## This copy
 
-This repository is private. It does not deploy. The public instrument remains <https://grandchoeur.com>.
+This repository does not deploy. The public instrument remains <https://grandchoeur.com>.
