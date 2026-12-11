@@ -128,6 +128,8 @@ The balloon pops in the research are not that survey. Pentcheva's pops are May a
 
 Evening of 10 December 2026. Karl heard the ambo under the dome, said it was thrilling, and asked to keep this model and commit where we are. The commit is on `hagia-acoustics`. It is not pushed. `main` is untouched.
 
+11 December 2026. `README.md` now tells Verne what this copy is: his organ, still here, and the Hagia Sophia shell as Karl heard it. The volume, the long bass, and the decision not to fit the 2000 survey are in that file in plain language. The repository stays private.
+
 ## Listening
 
 `listen.html` (dev server, then http://127.0.0.1:8378/listen.html) traces one voice to one listener and plays it. A sung note, a clap, a file, or the microphone. Headphones for the microphone. Record saves a stereo wav of that headphone signal, tail included, into Downloads. The response is 14 seconds, 5,000 rays, empty church. It is the shell as it stands, including the long bass. It is not a retune.
